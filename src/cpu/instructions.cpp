@@ -50,8 +50,10 @@ void Sh1::run() {
             execute_one(opcode);
             port->completed(state.pc != next);
             if (test_irq && !state.delay) {
-                check_interrupts();
+                // Cleared first: a request the interrupt controller is still deciding on asks
+                // for the check again.
                 test_irq = false;
+                check_interrupts();
             }
         }
     }

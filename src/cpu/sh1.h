@@ -34,6 +34,11 @@ class Sh1Port
     virtual void interrupt_accepted(unsigned vector, unsigned level) = 0;
     // Exceptions other than interrupts: traps, illegal instructions and address errors.
     virtual void exception_entered(unsigned vector) = 0;
+    // An entry no instruction makes starts: an interrupt's, an address error's or an illegal
+    // instruction's, that one with the instruction's address. Its two pushes and its read of the
+    // vector follow, then entry_completed. woke says it ends SLEEP.
+    virtual void entry_started(bool illegal, uint32_t pc, bool woke) = 0;
+    virtual void entry_completed() = 0;
     // The address error to take at the boundary at pc, 9 (CPU) or 10 (DMA), 0 for none: one an
     // access raised since, or the fetch from pc itself. Taking it clears it.
     virtual unsigned address_error(uint32_t pc) = 0;
@@ -123,7 +128,8 @@ class Sh1
     void check_interrupts();
     bool accept_interrupt();
     bool take_address_error();
-    void enter_exception(unsigned vector, uint32_t pushed_pc);
+    // illegal_at is the address of an illegal instruction, whose entry this then is.
+    void enter_exception(unsigned vector, uint32_t pushed_pc, bool woke, const uint32_t *illegal_at = nullptr);
 
     uint8_t read_byte(uint32_t address)
     {

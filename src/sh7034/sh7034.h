@@ -43,8 +43,19 @@ class Sh7034
     // The stored byte, without side effects.
     uint8_t peek(unsigned offset) const;
 
-    // Interrupt controller (section 5): the highest-priority request among the modeled sources.
-    unsigned interrupt_request(unsigned &vector) const;
+    // Interrupt controller (section 5): the highest-priority request among the modeled sources that
+    // the controller has decided on, its level and vector, 0 for none.
+    //
+    // With the clock the controller takes 2 states to decide on NMI, the user break and an on-chip
+    // module's request, and 3 on an IRQ (Table 5.5). The CPU takes the decision as the last state
+    // of an instruction starts, so the boundary that accepts a request comes 3 cycles or more
+    // after it, 4 for an IRQ. Measured on a console for ITU0's compare match under code in the
+    // on-chip RAM. The IRQ's and the user break's times are unconfirmed.
+    //
+    // deciding gets the cycle at which the first request above mask that the controller is still
+    // deciding on is ready, 0 for none.
+    static constexpr uint64_t module_decision = 3, irq_decision = 4;
+    unsigned interrupt_request(unsigned &vector, unsigned mask, uint64_t &deciding) const;
     void interrupt_accepted(unsigned vector);
     // IRQ6 and IRQ7 input levels from the board, true while asserted (low).
     void set_irq(unsigned irq, bool asserted);
@@ -67,12 +78,15 @@ class Sh7034
     //
     // A count that only adds one to TCNT is not made as its cycle passes. The channels count when
     // the clock reaches the first count that does more, kept in timers_due, and a TCNT in between
-    // is the stored one plus the counts since timers_seen.
+    // is the stored one plus the counts since timers_seen. Each count that does more is made with
+    // the clock at its own cycle, so a flag is set at the cycle that sets it.
     void advance(uint64_t elapsed)
     {
-        clock += elapsed;
-        if (clock >= timers_due)
-            timers_run(elapsed);
+        const uint64_t end = clock + elapsed;
+        if (end < timers_due)
+            clock = end;
+        else
+            timers_advance(end);
     }
     // The cycle at which a counting channel next sets a flag whose interrupt TIER enables, 0 for none.
     uint64_t timer_event() const;
@@ -123,8 +137,10 @@ class Sh7034
     // UBC (section 6). A bus cycle that meets the condition in BAR, BAMR and BBR requests the user
     // break interrupt, level 15, vector 12, held until accepted. break_armed is false while any of
     // BBR's CD, ID and RW pairs is 00. A fetch is a word cycle, taken in instruction order: the
-    // on-chip memories' two-instruction fetches, the overrun fetches past a taken branch and the
-    // request's two-cycle latency (sections 6.3.2, 6.5 and figure 6.3) are not modeled, unconfirmed.
+    // on-chip memories' two-instruction fetches and the overrun fetches past a taken branch
+    // (sections 6.3.2, 6.5 and figure 6.3) are not modeled, unconfirmed. With the clock a break on
+    // a fetch is taken before its instruction as without it (section 6.3.3), and a break on a data
+    // access waits for the interrupt controller as a module's request does, unconfirmed.
     bool break_armed() const
     {
         const uint8_t settings = regs[onchip::BBR + 1];
@@ -260,6 +276,16 @@ class Sh7034
     // The SCI interrupts that make a transfer's end an event for the skip: TIE, RIE and TEIE.
     static constexpr uint8_t event_interrupts = onchip::scr::TIE | onchip::scr::RIE | onchip::scr::TEIE;
     bool irq_line[8]{}, irq_latched[8]{};
+    // The interrupt sources in Table 5.3's order: the user break, IRQ6 and IRQ7, the four DMA
+    // channels, three for each ITU channel and four for each SCI. A source's bit in requesting is
+    // set while it requests, and requested_at then holds the cycle its request began.
+    static constexpr unsigned request_sources = 30;
+    uint32_t requesting = 0;
+    std::array<uint64_t, request_sources> requested_at{};
+    // Calls visit(index, requested, level, vector, irq) for each source in that order.
+    template <class Visit> void each_request(Visit visit) const;
+    // Takes each source's request as it stands: one that began gets the clock's cycle.
+    void note_requests();
     // The DMAC serving requests, and an unmodeled read logged in the access under way, which
     // reaches its bytes one by one.
     bool servicing = false, access_logged = false;
@@ -296,6 +322,8 @@ class Sh7034
     static uint64_t plain_counts(const Timer &tm, bool pwm);
     // Returns the TSR flags the counts set that were clear before them.
     unsigned counted(unsigned channel, uint64_t counts);
+    // The clock moves to end through each cycle in timers_due on the way.
+    void timers_advance(uint64_t end);
     // The clock passed timers_due: the channels count the elapsed cycles that brought it there.
     void timers_run(uint64_t elapsed);
     // The stored TCNTs take the counts up to a cycle, none of which does more than add one.

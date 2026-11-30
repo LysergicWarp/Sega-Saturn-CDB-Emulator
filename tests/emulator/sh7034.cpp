@@ -179,11 +179,13 @@ void clock_compare_clear()
     b.write(0x05ffff34, 1, 0x01);   // TIER4: IMIEA
     b.write(0x05ffff00, 1, 0x10);   // TSTR: channel 4
     // Counts at cycles 4..12 reach 9, and the count at 13 matches and clears. The loop's BRA takes
-    // two cycles and its NOP one, so that is the fourth BRA's first. The flag is taken at the
-    // boundary after its delay slot, two counts on.
+    // two cycles and its NOP one, so that is the fourth BRA's first. The boundary after its delay
+    // slot, at 15, is under three cycles after the request, so the one at 18 accepts it. The entry
+    // takes nine cycles with the stack and the vectors in on-chip memory, and the counter, cleared
+    // again at 23, has counted four more.
     cdblock_remove_stop(b, loop);
-    CHECK(b.resume() == CDBLOCK_EXIT_STOP && b.cpu().pc == handler && cdblock_instructions(b) == 11);
-    CHECK(cdblock_clock_cycles(b) == 15 && b.peek(0x05ffff36, 2) == 2 && (b.peek(0x05ffff35, 1) & 1));
+    CHECK(b.resume() == CDBLOCK_EXIT_STOP && b.cpu().pc == handler && cdblock_instructions(b) == 13);
+    CHECK(cdblock_clock_cycles(b) == 27 && b.peek(0x05ffff36, 2) == 4 && (b.peek(0x05ffff35, 1) & 1));
 }
 
 void clock_overflow_and_skip()

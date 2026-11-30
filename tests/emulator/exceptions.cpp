@@ -338,27 +338,32 @@ void user_break()
     p.mov(2, 3); // 0x408
     p.loop();    // 0x40a
     const uint32_t h = handler(p, 0x500, {12});
-    auto armed = [&](uint16_t barl, uint16_t bbr) {
-        auto b = std::make_unique<Board>(p);
+    auto armed =[&](uint16_t barl, uint16_t bbr, const cdblock_options *options = nullptr) {
+        auto b = std::make_unique<Board>(p, options);
         b->write(0x05ffff92, 2, barl);
         b->write(0x05ffff98, 2, bbr);
         cdblock_add_stop(*b, h);
         return b;
     };
-    // A break on a fetch is taken before that instruction executes, its address pushed, at level 15.
+    // With the clock and without, as the fetch comes before the instruction's own cycles.
+    for (const cdblock_options *options : {static_cast<const cdblock_options *>(nullptr), &clocked})
     {
-        const auto b = armed(0x0408, 0x0054); // CPU, fetch, read
-        CHECK(b->run() == CDBLOCK_EXIT_STOP && b->pushed_pc() == 0x408 && b->cpu().r[3] == 0 &&
-              (b->cpu().sr & 0xf0) == 0xf0);
-        const auto e = b->log(CDBLOCK_LOG_INTERRUPT);
-        CHECK(e.size() == 1 && e[0].value == 12);
-    }
-    // After LDC no interrupt is accepted: the instruction executes and the break follows it. So
-    // with SR.I at 15, where the request waits for the mask to come down.
-    for (const uint16_t barl : {uint16_t(0x0404), uint16_t(0x0400)})
-    {
-        const auto b = armed(barl, 0x0054);
-        CHECK(b->run() == CDBLOCK_EXIT_STOP && b->pushed_pc() == 0x406 && b->cpu().r[2] == 1);
+        // A break on a fetch is taken before that instruction executes, its address pushed, at
+        // level 15.
+        {
+            const auto b = armed(0x0408, 0x0054, options); // CPU, fetch, read
+            CHECK(b->run() == CDBLOCK_EXIT_STOP && b->pushed_pc() == 0x408 && b->cpu().r[3] == 0 &&
+                  (b->cpu().sr & 0xf0) == 0xf0);
+            const auto e = b->log(CDBLOCK_LOG_INTERRUPT);
+            CHECK(e.size() == 1 && e[0].value == 12);
+        }
+        // After LDC no interrupt is accepted: the instruction executes and the break follows it.
+        // So with SR.I at 15, where the request waits for the mask to come down.
+        for (const uint16_t barl : {uint16_t(0x0404), uint16_t(0x0400)})
+        {
+            const auto b = armed(barl, 0x0054, options);
+            CHECK(b->run() == CDBLOCK_EXIT_STOP && b->pushed_pc() == 0x406 && b->cpu().r[2] == 1);
+        }
     }
     // A pair at 00 breaks on nothing, and BBR's upper byte reads 0.
     {

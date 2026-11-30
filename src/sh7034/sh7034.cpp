@@ -55,6 +55,8 @@ void Sh7034::reset()
     timers_seen = timers_due = 0;
     for (unsigned n = 0; n < 8; ++n)
         irq_line[n] = irq_latched[n] = false;
+    requesting = 0;
+    requested_at.fill(0);
     // Reset values of the registers kept as plain storage, where the manual gives them.
     regs[TSTR] = 0xe0;
     regs[TSNC] = 0xe0;
@@ -143,6 +145,18 @@ void Sh7034::exchange(StateIo &io)
     io.flag(row_open);
     io.u32(row_address);
     io.u8(itu_mode_logged);
+    // The cycle each request began, for the sources that request.
+    io.u32(requesting);
+    io.require(!(requesting >> request_sources), "interrupt requests");
+    for (unsigned i = 0; i < request_sources; ++i)
+    {
+        const bool requests = requesting >> i & 1;
+        uint64_t since = requests ? requested_at[i] : 0;
+        io.u64(since);
+        io.require(since <= clock && (requests || !since), "time of an interrupt request");
+        if (io.loading())
+            requested_at[i] = since;
+    }
     if (io.loading())
     {
         // The DMAC serves no request now, which a transfer that failed the board may have left
@@ -630,6 +644,7 @@ void Sh7034::write(unsigned offset, unsigned size, uint32_t value)
 
 void Sh7034::changed()
 {
+    note_requests();
     board->request_interrupt_check();
 }
 
@@ -643,46 +658,84 @@ void Sh7034::set_irq(unsigned irq, bool asserted)
     changed();
 }
 
-unsigned Sh7034::interrupt_request(unsigned &vector) const
+template <class Visit> void Sh7034::each_request(Visit visit) const
 {
-    // Table 5.3 order is the default priority order, so the first of equal levels wins.
-    unsigned best = 0;
-    auto consider = [&](bool requested, unsigned level, unsigned v) {
-        if (requested && level > best)
-        {
-            best = level;
-            vector = v;
-        }
+    unsigned index = 0;
+    auto source = [&](bool requested, unsigned level, unsigned vector, bool irq = false) {
+        visit(index++, requested, level, vector, irq);
     };
     // IRQnS selects falling edge sense for IRQn, otherwise low level.
     auto irq = [&](unsigned n) { return (regs[ICR + 1] >> (7 - n) & 1) ? irq_latched[n] : irq_line[n]; };
     // The user break at its fixed level 15 (Table 4.7). NMI is tied high on the board.
-    consider(user_break, 15, vectors::USER_BREAK);
+    source(user_break, 15, vectors::USER_BREAK);
     // Each source's level is a nibble of an IPR, nibble 3 its upper.
-    consider(irq(6), ipr(IPRB, 1), vectors::IRQ6);
-    consider(irq(7), ipr(IPRB, 0), vectors::IRQ7);
+    source(irq(6), ipr(IPRB, 1), vectors::IRQ6, true);
+    source(irq(7), ipr(IPRB, 0), vectors::IRQ7, true);
     for (unsigned n = 0; n < 4; ++n)
-        consider((dma[n].chcr & (chcr::IE | chcr::TE)) == (chcr::IE | chcr::TE), ipr(IPRC, n < 2 ? 3 : 2),
-                 vectors::DEI0 + 2 * n);
+        source((dma[n].chcr & (chcr::IE | chcr::TE)) == (chcr::IE | chcr::TE), ipr(IPRC, n < 2 ? 3 : 2),
+               vectors::DEI0 + 2 * n);
     static const unsigned itu_ipr[5][2] = {{IPRC, 1}, {IPRC, 0}, {IPRD, 3}, {IPRD, 2}, {IPRD, 1}};
     for (unsigned ch = 0; ch < 5; ++ch)
     {
         const Timer &tm = timer[ch];
         const unsigned level = ipr(itu_ipr[ch][0], itu_ipr[ch][1]), flags = tm.tsr & tm.tier;
-        consider(flags & tsr::IMFA, level, vectors::IMIA0 + 4 * ch);
-        consider(flags & tsr::IMFB, level, vectors::IMIB0 + 4 * ch);
-        consider(flags & tsr::OVF, level, vectors::OVI0 + 4 * ch);
+        source(flags & tsr::IMFA, level, vectors::IMIA0 + 4 * ch);
+        source(flags & tsr::IMFB, level, vectors::IMIB0 + 4 * ch);
+        source(flags & tsr::OVF, level, vectors::OVI0 + 4 * ch);
     }
     const unsigned sci0_level = ipr(IPRD, 0);
-    consider((sci0.ssr & ssr::ERRORS) && (sci0.scr & scr::RIE), sci0_level, vectors::ERI0);
-    consider((sci0.ssr & ssr::RDRF) && (sci0.scr & scr::RIE), sci0_level, vectors::RXI0);
-    consider((sci0.ssr & ssr::TDRE) && (sci0.scr & scr::TIE), sci0_level, vectors::TXI0);
-    consider((sci0.ssr & ssr::TEND) && (sci0.scr & scr::TEIE), sci0_level, vectors::TEI0);
+    source((sci0.ssr & ssr::ERRORS) && (sci0.scr & scr::RIE), sci0_level, vectors::ERI0);
+    source((sci0.ssr & ssr::RDRF) && (sci0.scr & scr::RIE), sci0_level, vectors::RXI0);
+    source((sci0.ssr & ssr::TDRE) && (sci0.scr & scr::TIE), sci0_level, vectors::TXI0);
+    source((sci0.ssr & ssr::TEND) && (sci0.scr & scr::TEIE), sci0_level, vectors::TEI0);
     const unsigned sci1_level = ipr(IPRE, 3);
-    consider((sci1.ssr & ssr::ERRORS) && (sci1.scr & scr::RIE), sci1_level, vectors::ERI1);
-    consider((sci1.ssr & ssr::RDRF) && (sci1.scr & scr::RIE), sci1_level, vectors::RXI1);
-    consider((sci1.ssr & ssr::TDRE) && (sci1.scr & scr::TIE), sci1_level, vectors::TXI1);
-    consider((sci1.ssr & ssr::TEND) && (sci1.scr & scr::TEIE), sci1_level, vectors::TEI1);
+    source((sci1.ssr & ssr::ERRORS) && (sci1.scr & scr::RIE), sci1_level, vectors::ERI1);
+    source((sci1.ssr & ssr::RDRF) && (sci1.scr & scr::RIE), sci1_level, vectors::RXI1);
+    source((sci1.ssr & ssr::TDRE) && (sci1.scr & scr::TIE), sci1_level, vectors::TXI1);
+    source((sci1.ssr & ssr::TEND) && (sci1.scr & scr::TEIE), sci1_level, vectors::TEI1);
+}
+
+void Sh7034::note_requests()
+{
+    each_request([&](unsigned index, bool requested, unsigned, unsigned, bool) {
+        const uint32_t bit = uint32_t(1) << index;
+        if (!requested)
+        {
+            requesting &= ~bit;
+        }
+        else if (!(requesting & bit))
+        {
+            requesting |= bit;
+            requested_at[index] = clock;
+        }
+    });
+}
+
+unsigned Sh7034::interrupt_request(unsigned &vector, unsigned mask, uint64_t &deciding) const
+{
+    // Table 5.3 order is the default priority order, so the first of equal levels wins.
+    unsigned best = 0;
+    deciding = 0;
+    const bool timed = board->clocked();
+    each_request([&](unsigned index, bool requested, unsigned level, unsigned v, bool irq) {
+        if (!requested)
+            return;
+        if (timed && (requesting >> index & 1))
+        {
+            const uint64_t ready = requested_at[index] + (irq ? irq_decision : module_decision);
+            if (ready > clock)
+            {
+                if (level > mask && (!deciding || ready < deciding))
+                    deciding = ready;
+                return;
+            }
+        }
+        if (level > best)
+        {
+            best = level;
+            vector = v;
+        }
+    });
     return best;
 }
 
@@ -693,6 +746,7 @@ void Sh7034::interrupt_accepted(unsigned vector)
         irq_latched[vector - vectors::IRQ0] = false;
     if (vector == vectors::USER_BREAK)
         user_break = false;
+    note_requests();
 }
 
 // UBC.
@@ -714,6 +768,10 @@ bool Sh7034::break_on(uint32_t address, bool by_dma, bool fetch, bool write, uns
         return false;
     user_break = true;
     changed();
+    // A break on a fetch is generated before the fetched instruction executes (section 6.3.3), so
+    // the controller has decided by that instruction's boundary. The user break is the first source.
+    if (fetch)
+        requested_at[0] = clock - std::min(clock, module_decision);
     return true;
 }
 
@@ -926,6 +984,24 @@ uint64_t Sh7034::timers_next() const
         if (const unsigned shift = shifts[channel]; shift != not_counting)
             due = std::min(due, ((clock >> shift) + plain_counts(timer[channel], pwm(channel)) + 1) << shift);
     return due;
+}
+
+void Sh7034::timers_advance(uint64_t end)
+{
+    for (;;)
+    {
+        // With no cycle passed the channels are only looked at again, which finds timers_due.
+        if (timers_due <= clock)
+            timers_run(0);
+        if (timers_due > end)
+        {
+            clock = end;
+            return;
+        }
+        const uint64_t step = timers_due - clock;
+        clock = timers_due;
+        timers_run(step);
+    }
 }
 
 void Sh7034::timers_run(uint64_t elapsed)
