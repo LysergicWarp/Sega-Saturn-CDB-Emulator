@@ -148,6 +148,20 @@ unsigned bus_states(Sh7034 &bsc, const Target &t, uint32_t address, unsigned siz
     }
 }
 
+// The entry of an interrupt or an address error takes five states, a fetch from the code it leaves
+// and its three accesses: nine with the code, the stack and the vector table in on-chip memory,
+// one more than TRAPA there (Hardware Manual Table 5.5, Programming Manual Figures 7.93 and 7.95).
+// On a console a loop in the on-chip RAM lost two cycles more to an interrupt than to a TRAPA with
+// the same handler, and a compare match reached its handler one cycle later under code in the
+// buffer DRAM. The fetch is this model's reading of that cycle, unconfirmed.
+constexpr uint64_t entry_states = 5;
+// An entry that ends SLEEP takes three states more. On a console a compare match reached its
+// handler three cycles later out of SLEEP than at the soonest from running code. Unconfirmed for
+// an address error.
+constexpr uint64_t wake_states = 3;
+// An illegal instruction's entry takes TRAPA's time at its address (Figures 7.93 and 7.96).
+constexpr uint16_t trapa = 0xc300;
+
 // What a read from the card's absent bus gives: all ones, as a bus floating high would,
 // unconfirmed.
 uint32_t floating(unsigned size)
@@ -333,7 +347,7 @@ void Board::exchange(StateIo &io)
     // A write stop's hit and an instruction's timing that a failed run left are dropped, and the
     // next device event is found again.
     run_.reset();
-    timing = false;
+    timing = entering = false;
     drive_due = drive_.drive->due();
     // The drive's next action lies ahead of the clock, on every board that has not failed.
     io.require(failed || !drive_due || drive_due > sh7034_.cycles(), "time of the drive's next action");
@@ -370,7 +384,7 @@ void Board::reset()
     executed = 0;
     next_card_tick = Card::period;
     pipeline_.reset();
-    timing = false;
+    timing = entering = false;
     run_.reset();
     // Memory keeps its contents. Only the CPU's registers and the modules reset.
     cpu.reset();
@@ -424,7 +438,8 @@ void Board::store(uint32_t address, unsigned size, uint32_t value, Master master
 
 void Board::pass_access(uint32_t address, unsigned size, bool write)
 {
-    pipeline_.access();
+    if (!entering)
+        pipeline_.access();
     advance(bus_states(sh7034_, decode(address, size), address, size, write));
 }
 
@@ -718,17 +733,24 @@ void Board::executing(uint32_t pc, uint16_t opcode, bool slot)
         const auto &s = cpu.state;
         logbook_.trace_instruction(executed, pc, opcode, s.sr, s.r[15], s.pr, sh7034_.cycles(), slot);
     }
-    // The instruction's cycles pass as it executes, so a timer flag they set is taken at the
-    // boundary after it. SLEEP executes once more as its wake-up's handler returns, where the chip
-    // goes on from the instruction after it: that pass takes no time.
+    // The instruction's cycles pass as it executes, so a timer flag they set requests its interrupt
+    // at its own cycle, and the controller's decision runs from there. SLEEP executes once more as
+    // its wake-up's handler returns, where the chip goes on from the instruction after it: that
+    // pass takes no time.
     constexpr uint16_t sleep = 0x001b;
     if (!options.clock || (opcode == sleep && cpu.state.sleep == Sh1::Sleep::Woken))
         return;
+    start_timing(pc, opcode, slot);
+}
+
+void Board::start_timing(uint32_t pc, uint16_t opcode, bool slot)
+{
     const Target t = decode(pc, 2);
     const bool bus = pipeline_.bus_fetch(pc, wide_fetch(t));
     pipeline_.begin(opcode, bus);
     timing = true;
     in_slot = slot;
+    timed_pc = pc;
     if (bus)
         advance(bus_states(sh7034_, t, pc, 2, false));
 }
@@ -740,7 +762,7 @@ void Board::completed(bool branched)
     timing = false;
     // A BT or BF that branches and TRAPA have fetched the two instructions after them.
     if (pipeline_.overruns(branched))
-        for (uint32_t pc = current_pc + 2; pc != current_pc + 6; pc += 2)
+        for (uint32_t pc = timed_pc + 2; pc != timed_pc + 6; pc += 2)
         {
             const Target t = decode(pc, 2);
             const bool bus = pipeline_.bus_fetch(pc, wide_fetch(t));
@@ -785,6 +807,56 @@ std::vector<uint32_t> Board::coverage(uint32_t start, uint32_t end) const
 void Board::clear_coverage()
 {
     std::fill(covered.begin(), covered.end(), uint8_t(0));
+}
+
+unsigned Board::interrupt_request(unsigned &vector)
+{
+    const unsigned mask = (cpu.state.sr & Sh1::SH_I) >> 4;
+    for (;;)
+    {
+        uint64_t deciding = 0;
+        const unsigned level = sh7034_.interrupt_request(vector, mask, deciding);
+        if (!deciding)
+            return level;
+        // In SLEEP with nothing else to accept, the clock passes the controller's decision.
+        if (level <= mask && cpu.sleeping())
+        {
+            advance(deciding - sh7034_.cycles());
+            continue;
+        }
+        // The request is looked at again at the next boundary.
+        cpu.request_check();
+        return level;
+    }
+}
+
+void Board::entry_started(bool illegal, uint32_t pc, bool woke)
+{
+    if (!options.clock)
+        return;
+    if (woke)
+        advance(wake_states);
+    if (illegal)
+    {
+        start_timing(pc, trapa, false);
+        return;
+    }
+    // The fetch from the code the entry leaves, a bus cycle whatever was fetched before it.
+    advance(std::max(1u, bus_states(sh7034_, decode(pc, 2), pc, 2, false)));
+    timing = entering = true;
+}
+
+void Board::entry_completed()
+{
+    if (!timing)
+        return;
+    if (!entering)
+    {
+        completed(true);
+        return;
+    }
+    timing = entering = false;
+    advance(entry_states);
 }
 
 void Board::interrupt_accepted(unsigned vector, unsigned level)
@@ -867,8 +939,13 @@ void Board::advance_events(uint64_t elapsed)
 uint64_t Board::next_event() const
 {
     uint64_t best = 0;
+    // The interrupt controller's decision on a request the CPU would accept is an event as well:
+    // a caller that passes time to the next event then stops where the request can be taken.
+    unsigned vector = 0;
+    uint64_t deciding = 0;
+    sh7034_.interrupt_request(vector, (cpu.state.sr & Sh1::SH_I) >> 4, deciding);
     for (const uint64_t due : {sh7034_.timer_event(), drive_due, link_timed() ? sh7034_.sci0_event() : 0,
-                               sh7034_.sci1_event(), serial_.event()})
+                               sh7034_.sci1_event(), serial_.event(), deciding})
         if (due && (!best || due - sh7034_.cycles() < best))
             best = due - sh7034_.cycles();
     return best;

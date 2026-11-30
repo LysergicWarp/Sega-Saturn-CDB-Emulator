@@ -370,6 +370,247 @@ void sleep_on_the_clock()
     CHECK(cdblock_clock_cycles(b) == returned && cdblock_instructions(b) == count + 1);
 }
 
+// For the entries: NOPs through the on-chip ROM, a cycle each, with the given vectors at a handler
+// of the same NOPs.
+constexpr uint32_t entry_handler = 0x8000;
+
+Program entry_program(std::initializer_list<unsigned> vectors)
+{
+    Program p;
+    p.sled();
+    for (const unsigned vector : vectors)
+        p.vector(vector, entry_handler);
+    return p;
+}
+
+// IRQ6 at level 6 from the interface's command flag, ITU0 at level 5 and SR's mask at 0.
+void unmask(const Board &b)
+{
+    b.write(0x05ffff86, 2, 0x0060); // IPRB: IRQ6 at 6
+    b.write(0x05ffff88, 2, 0x0050); // IPRC: ITU0 at 5
+    b.write(0x0a000008, 2, 0x0001); // the command flag enabled
+    cdblock_cpu cpu = b.cpu();
+    cpu.sr = 0;
+    cdblock_set_cpu(b, &cpu);
+}
+
+// ITU0 counts the clock from here and matches GRA0 ten cycles on, which requests IMIA0.
+void match_in_ten(const Board &b)
+{
+    b.write(0x05ffff0a, 2, 9);    // GRA0
+    b.write(0x05ffff06, 1, 0x01); // TIER0: IMIEA
+    b.write(0x05ffff00, 1, 0x01); // TSTR: channel 0
+}
+
+void interrupt_wait_and_entry()
+{
+    const Program p = entry_program({70, 80});
+    {
+        // Under one-cycle instructions the boundary four cycles after an IRQ's request accepts it,
+        // and the entry takes nine with the code, the stack and the vectors in on-chip memory.
+        Board b(p, &clocked);
+        unmask(b);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(b.run(10) == CDBLOCK_EXIT_BUDGET && cdblock_clock_cycles(b) == 10);
+        CHECK(cdblock_host_command(b, command) == 0);
+        // The controller's decision is the board's next event.
+        CHECK(cdblock_clock_next(b) == 4);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
+        CHECK(cdblock_clock_cycles(b) == 10 + 4 + 9 && cdblock_instructions(b) == 14);
+        CHECK(b.pushed_pc() == 0x400 + 2 * 14 && b.log(CDBLOCK_LOG_INTERRUPT).size() == 1);
+    }
+    {
+        // An on-chip module's request is accepted three cycles after it: the count at cycle 10
+        // sets ITU0's flag.
+        Board b(p, &clocked);
+        unmask(b);
+        cdblock_add_stop(b, entry_handler);
+        match_in_ten(b);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
+        CHECK(cdblock_clock_cycles(b) == 10 + 3 + 9 && cdblock_instructions(b) == 13);
+    }
+    {
+        // Without the clock a request is accepted at the next boundary.
+        Board b(p);
+        unmask(b);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_instructions(b) == 0);
+    }
+}
+
+void interrupt_request_withdrawn()
+{
+    // A request that ends while the controller decides on it enters no handler, and one made again
+    // waits from its own start.
+    const Program p = entry_program({70});
+    Board b(p, &clocked);
+    unmask(b);
+    cdblock_add_stop(b, entry_handler);
+    CHECK(cdblock_host_command(b, command) == 0);
+    CHECK(b.run(3) == CDBLOCK_EXIT_BUDGET && cdblock_clock_cycles(b) == 3);
+    b.write(0x0a000004, 2, 0x0000); // the command flag cleared
+    CHECK(b.run(20) == CDBLOCK_EXIT_BUDGET && b.log(CDBLOCK_LOG_INTERRUPT).empty());
+    CHECK(cdblock_host_command(b, command) == 0);
+    CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
+    CHECK(cdblock_clock_cycles(b) == 23 + 4 + 9 && b.log(CDBLOCK_LOG_INTERRUPT).size() == 1);
+}
+
+void entry_accesses()
+{
+    // The entry's fetch, its two pushes and its read of the vector each take the states of the
+    // memory they use, and move the DRAM's open row.
+    constexpr uint16_t load_r3 = 0x6231; // MOV.W @R3,R2
+    constexpr uint32_t table = 0x09000400, stack = 0x09000800;
+    const uint8_t vector[4] = {0, 0, uint8_t(entry_handler >> 8), uint8_t(entry_handler)};
+    for (const bool same_row : {true, false})
+    {
+        // The vector table in the buffer DRAM: the vector's two cycles take four states in the
+        // open row and seven in another. The load at 0x400 opens r1's row in six cycles, and the
+        // handler's load from the table's row finds it open.
+        Program p = entry_program({});
+        p.org(0x400);
+        p.op(load_w);
+        p.org(entry_handler);
+        p.op(load_r3);
+        Board b(p, &clocked);
+        firmware_bsc(b);
+        unmask(b);
+        cdblock_poke(b, table + 4 * 70, vector, sizeof vector);
+        cdblock_cpu cpu = b.cpu();
+        cpu.r[1] = same_row ? table : other_row;
+        cpu.r[3] = table;
+        cpu.vbr = table;
+        cdblock_set_cpu(b, &cpu);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(cycles_of(b, 1) == 6);
+        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
+        const uint64_t entered = 6 + 4 + 5 + 1 + 2 + (same_row ? 4u : 7u);
+        CHECK(cdblock_clock_cycles(b) == entered);
+        CHECK(b.resume(1) == CDBLOCK_EXIT_BUDGET && cdblock_clock_cycles(b) == entered + 3);
+    }
+    {
+        // The stack in the buffer DRAM: the first push opens the row in seven states, the second
+        // takes four.
+        const Program p = entry_program({70});
+        Board b(p, &clocked);
+        firmware_bsc(b);
+        unmask(b);
+        cdblock_cpu cpu = b.cpu();
+        cpu.r[15] = stack;
+        cdblock_set_cpu(b, &cpu);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_clock_cycles(b) == 4 + 5 + 1 + 7 + 4 + 1);
+        CHECK(b.peek(stack - 8, 4) == 0x400 + 2 * 4 && b.peek(stack - 4, 4) == 0);
+    }
+    {
+        // Code in the buffer DRAM: the first NOP opens the row in five cycles, the boundary after
+        // it accepts the request, and the entry's fetch takes two states in the open row.
+        const Program p = entry_program({70});
+        Board b(p, &clocked);
+        firmware_bsc(b);
+        place(b, buffer, std::vector<uint16_t>(16, nop), 0);
+        unmask(b);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_clock_cycles(b) == 5 + 5 + 2 + 3);
+        CHECK(b.pushed_pc() == buffer + 2);
+    }
+}
+
+void exception_entries()
+{
+    {
+        // An address error's entry takes an interrupt's nine cycles: after the NOP at 0x400 and
+        // the load at 0x402, a cycle each.
+        Program p = entry_program({9});
+        p.org(0x402);
+        p.op(load_l);
+        Board b(p, &clocked);
+        cdblock_cpu cpu = b.cpu();
+        cpu.r[1] = ram + 1;
+        cdblock_set_cpu(b, &cpu);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler && cdblock_clock_cycles(b) == 2 + 9);
+    }
+    {
+        // An illegal instruction's takes the eight a TRAPA takes there.
+        Program p = entry_program({4});
+        p.org(0x404);
+        p.op(0xffff);
+        Board b(p, &clocked);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler && cdblock_clock_cycles(b) == 2 + 8);
+        CHECK(b.pushed_pc() == 0x404);
+    }
+}
+
+void entry_out_of_sleep()
+{
+    // In SLEEP the clock passes the controller's decision, and the entry takes three cycles more.
+    Program p = entry_program({70, 80});
+    p.org(0x400);
+    p.sleep();
+    {
+        Board b(p, &clocked);
+        unmask(b);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(b.run() == CDBLOCK_EXIT_SLEEP && cdblock_clock_cycles(b) == 3);
+        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
+        CHECK(cdblock_clock_cycles(b) == 3 + 4 + 3 + 9 && b.pushed_pc() == 0x400);
+    }
+    {
+        // A timer's match as the caller brings the clock to it.
+        Board b(p, &clocked);
+        unmask(b);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(b.run() == CDBLOCK_EXIT_SLEEP);
+        match_in_ten(b);
+        CHECK(cdblock_clock_next(b) == 10 && cdblock_clock_advance(b, 10) == 0);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_clock_cycles(b) == 13 + 3 + 3 + 9);
+    }
+}
+
+void budget_ends_in_an_entry()
+{
+    // A run by cycles whose budget ends inside an entry ends at the handler's first instruction.
+    const Program p = entry_program({70});
+    Board b(p, &clocked);
+    unmask(b);
+    CHECK(cdblock_host_command(b, command) == 0);
+    uint32_t pc = 0;
+    CHECK(cdblock_run_cycles(b, 5, &pc) == CDBLOCK_EXIT_BUDGET && pc == entry_handler);
+    CHECK(cdblock_clock_cycles(b) == 13 && cdblock_instructions(b) == 4);
+}
+
+void state_keeps_the_wait()
+{
+    // A board saved between a request and its acceptance runs on after a load as its clone does.
+    // After four instructions it is saved with the entry made.
+    const Program p = entry_program({70});
+    for (unsigned saved_at = 0; saved_at <= 4; ++saved_at)
+    {
+        Board b(p, &clocked);
+        unmask(b);
+        CHECK(cdblock_host_command(b, command) == 0);
+        if (saved_at)
+            CHECK(b.run(saved_at) == CDBLOCK_EXIT_BUDGET);
+        std::vector<uint8_t> state(cdblock_state_size(b));
+        CHECK(cdblock_state_save(b, state.data(), state.size()) == 0);
+        Board copy(cdblock_clone(b)), loaded(p, &clocked);
+        CHECK(cdblock_state_load(loaded, state.data(), state.size()) == 0);
+        for (const Board *board : {&b, &copy, &loaded})
+        {
+            cdblock_add_stop(*board, entry_handler);
+            CHECK(board->run() == CDBLOCK_EXIT_STOP && board->cpu().pc == entry_handler);
+            CHECK(cdblock_clock_cycles(*board) == 13 && cdblock_instructions(*board) == 4);
+        }
+    }
+}
+
 void budget_in_cycles()
 {
     Program p;
@@ -453,6 +694,13 @@ const std::vector<Test> cycle_tests = {
     {"cycles: the other kinds in the on-chip ROM", onchip_kinds},
     {"cycles: code in the card ROM", card_rom_code},
     {"cycles: SLEEP on the clock", sleep_on_the_clock},
+    {"cycles: an interrupt's wait and entry", interrupt_wait_and_entry},
+    {"cycles: a request withdrawn in its wait", interrupt_request_withdrawn},
+    {"cycles: an entry's fetch, pushes and vector", entry_accesses},
+    {"cycles: an address error's and an illegal instruction's entry", exception_entries},
+    {"cycles: an entry out of SLEEP", entry_out_of_sleep},
+    {"cycles: a budget that ends in an entry", budget_ends_in_an_entry},
+    {"cycles: a state saved in a request's wait", state_keeps_the_wait},
     {"cycles: a run with its budget in cycles", budget_in_cycles},
     {"cycles: a saved state counts as its board", state_keeps_the_cycles},
     {"cycles: the trace's cycle column", trace_shows_the_cycle},

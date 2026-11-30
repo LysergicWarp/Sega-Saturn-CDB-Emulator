@@ -14,8 +14,8 @@ known revision: strict, the clock skipping on at the profile's idle loop.
   of none, refused inputs, a library that is not there and a scenario that mixes the host's
   helpers with a run to an address.
 - A wait that never ends fails on the clock's cycles, as skipped time costs no instructions.
-- Host command 00 on CDB105, sent while the SH-1 idles: up to CMOK the clock passes 1.5 to 1.7
-  cycles an instruction.
+- Host command 00 on CDB105, sent while the SH-1 idles: IRQ6's handler starts 13 to 15 cycles after
+  the command, and up to CMOK the clock passes 1.5 to 1.8 cycles an instruction.
 - The drive's sector provider in Python on CDB105: what it leaves or replaces reaches the host, and
   its exceptions come back from the run on the board that ran it, its copy's too.
 - The drive's subcode on CDB105: an audio play with 04's R-W setting on, where 20 returns each pack
@@ -87,8 +87,10 @@ HARNESS_FLAGS = binding.DEVICE_TIMING | binding.CLOCK
 # 524,288 cycles. Its handler takes 15 instructions.
 OVI4, OVERFLOW_INSTRUCTIONS = 98, 15
 # Host command 00 to its CMOK: the instructions it is given, and the range the cycles of each fall
-# in on average.
-COMMAND_INSTRUCTIONS, COMMAND_RATE = 10_000, (1.5, 1.7)
+# in on average. Its IRQ6, vector 70, reaches the handler after the interrupt controller's four
+# cycles, up to two more of the idle loop's branch, and the entry's nine.
+COMMAND_INSTRUCTIONS, COMMAND_RATE = 10_000, (1.5, 1.8)
+IRQ6, COMMAND_ENTRY = 70, (13, 15)
 # The sector provider's disc has no header, so E0, reading into CHECK_PARTITION, refuses it with
 # result 2 and reads stay open. Each read takes the sector at PROVIDED_FRAME into partition 0.
 CHECK_PARTITION, PROVIDED_FRAME_ADDRESS = 5, 1000
@@ -301,11 +303,12 @@ def check_wait_limit(suite, dumps):
 
 
 def check_command_cycles(suite, dumps):
-    """Host command 00 on CDB105, sent while the SH-1 idles: the clock's cycles for each instruction
-    up to CMOK."""
+    """Host command 00 on CDB105, sent while the SH-1 idles: the clock's cycles up to IRQ6's handler,
+    and for each instruction up to CMOK."""
     case = suite.case("cdb105 cycles of a command")
     profile = PROFILES["cdb105"]
-    bd = board(dumps.rom("cdb105"), flags=HARNESS_FLAGS)
+    image = dumps.rom("cdb105")
+    bd = board(image, flags=HARNESS_FLAGS)
     strict.apply(bd, profile, None)
     host = Host(bd, idle=profile.IDLE)
     try:
@@ -314,6 +317,16 @@ def check_command_cycles(suite, dumps):
         instructions, cycles = bd.instructions, bd.cycles
         bd.host_clear_flags(0xFFFF & ~CMOK)
         bd.host_command([0, 0, 0, 0])
+        handler = int.from_bytes(image[4 * IRQ6:4 * IRQ6 + 4], "big")
+        bd.add_stop(handler)
+        reason, pc = bd.run(COMMAND_INSTRUCTIONS)
+        bd.remove_stop(handler)
+        if reason != binding.EXIT_STOP or pc != handler:
+            raise RunError(f"exit {reason} at 0x{pc:08x} before IRQ6's handler: {bd.error()}")
+        entered = bd.cycles - cycles
+        low, high = COMMAND_ENTRY
+        case.check(low <= entered <= high, f"IRQ6's handler starts {entered} cycles after the command")
+        case.info["entered"] = entered
         bd.add_write_stop(HIRQ, HIRQ + 2)
         while not bd.host_flags() & CMOK:
             reason, pc = bd.run(COMMAND_INSTRUCTIONS)
@@ -1300,14 +1313,15 @@ def run(context):
                   0x9E44 if name in ("cdb106", "ygr022") else 0x9E32)
     # The default run's instructions, seven more in CDB106 and YGR022 as at boot, and the overflows
     # the clock adds over the card load. The skip at the idle loop moves none of them (CDB104's run
-    # without it).
+    # without it): the idle loop runs through the interrupt controller's decision on a request, 10
+    # instructions of it in each route.
     for name in ROMS:
         if name not in dumps.roms:
             continue
         late = 7 if name in ("cdb106", "ygr022") else 0
-        for route, results, before, count, ready in (("vcdRoute", routes, 11_048_274, 21, has("vcd")),
-                                                      ("lifecycleRoute", lifecycle, 9_961_995, 19, context.binutils),
-                                                      ("moduleRoute", module, 10_037_235, 19, context.binutils)):
+        for route, results, before, count, ready in (("vcdRoute", routes, 11_048_284, 21, has("vcd")),
+                                                      ("lifecycleRoute", lifecycle, 9_962_005, 19, context.binutils),
+                                                      ("moduleRoute", module, 10_037_245, 19, context.binutils)):
             if not ready:
                 continue
             instructions, taken = results.get(name, (None, None))

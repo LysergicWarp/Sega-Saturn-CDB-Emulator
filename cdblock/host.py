@@ -27,6 +27,9 @@ CHANNEL1 = (0x05FFFF50, 0x05FFFF60)  # SAR1..CHCR1, which the firmware rewrites 
 WORD_INSTRUCTIONS = 4
 # A wait that the clock takes past a minute of a 20 MHz clock has hung.
 WAIT_CYCLES = 1_200_000_000
+# The interrupt controller's longest decision on a request, in cycles. An event no further off than
+# this may be that decision, which the idle loop runs through as any code does.
+DECISION_CYCLES = 4
 
 # The host's interrupt flags, Sega's HIRQREQ bits.
 FLAGS = ("CMOK", "DRDY", "CSCT", "BFUL", "PEND", "DCHG", "ESEL", "EHST", "ECPY", "EFLS", "SCDQ", "MPED",
@@ -123,7 +126,8 @@ class Host:
                     skip = board.next_event()
                     if not skip:
                         raise RunError(f"{what}: the SH-1 idles with no timer event or drive action to come")
-                    board.advance(skip)
+                    if skip > DECISION_CYCLES:
+                        board.advance(skip)
                 from_stop = reason == binding.EXIT_STOP
         finally:
             if self.idle is not None:

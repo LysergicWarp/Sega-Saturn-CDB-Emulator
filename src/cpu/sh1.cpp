@@ -197,7 +197,7 @@ Sh1::Boundary Sh1::before_instruction(uint32_t pc)
         const uint32_t pushed = slot ? state.delay : pc;
         state.delay = 0;
         holding = false;
-        enter_exception(slot ? 6 : 4, pushed);
+        enter_exception(slot ? 6 : 4, pushed, false, &pc);
         return Boundary::Redirect;
     }
     port->executing(pc, fetched_opcode, slot);
@@ -223,10 +223,11 @@ bool Sh1::take_address_error()
         return false;
     // SR.I stays as it is (section 4.1.2). A DMA address error ends SLEEP as an interrupt does
     // (section 19.3.2).
-    if (state.sleep == Sleep::Waiting)
+    const bool woke = state.sleep == Sleep::Waiting;
+    if (woke)
         state.sleep = Sleep::Woken;
     holding = false;
-    enter_exception(vector, state.pc);
+    enter_exception(vector, state.pc, woke);
     return true;
 }
 
@@ -239,8 +240,10 @@ bool Sh1::accept_interrupt()
     const unsigned level = port->interrupt_request(vector);
     if (level == 0 || level <= ((state.sr & SH_I) >> 4))
         return error;
-    if (state.sleep == Sleep::Waiting)
+    const bool woke = state.sleep == Sleep::Waiting;
+    if (woke)
         state.sleep = Sleep::Woken;
+    port->entry_started(false, state.pc, woke);
     state.r[15] -= 4;
     port->write32(state.r[15], state.sr);
     state.r[15] -= 4;
@@ -248,17 +251,20 @@ bool Sh1::accept_interrupt()
     state.sr = (state.sr & ~uint32_t(SH_I)) | (level << 4);
     state.pc = port->read32(state.vbr + 4 * vector);
     port->interrupt_accepted(vector, level);
+    port->entry_completed();
     return true;
 }
 
-void Sh1::enter_exception(unsigned vector, uint32_t pushed_pc)
+void Sh1::enter_exception(unsigned vector, uint32_t pushed_pc, bool woke, const uint32_t *illegal_at)
 {
     port->exception_entered(vector);
+    port->entry_started(illegal_at != nullptr, illegal_at ? *illegal_at : pushed_pc, woke);
     state.r[15] -= 4;
     port->write32(state.r[15], state.sr);
     state.r[15] -= 4;
     port->write32(state.r[15], pushed_pc);
     state.pc = port->read32(state.vbr + 4 * vector);
+    port->entry_completed();
 }
 
 }

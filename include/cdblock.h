@@ -54,14 +54,17 @@ typedef struct cdblock_board cdblock_board;
 #define CDBLOCK_CARD_PERIOD 64
 #define CDBLOCK_FIFO_WORDS 6
 
-/* The clock counts cycles of the system clock: those each instruction takes, and what
- * cdblock_clock_advance adds. The ITU counts on it.
+/* The clock counts cycles of the system clock: those each instruction takes, those the entry of an
+ * exception or an interrupt takes, and what cdblock_clock_advance adds. The ITU counts on it.
  * - An instruction takes its execution states, with the states of its fetch and of its data
  *   accesses as the bus state controller's registers set them for the memory each goes to.
- * - Not counted: DRAM refresh, the bus cycles of DMA transfers and the entry of an exception or
- *   an interrupt.
+ * - An interrupt is accepted at the first instruction boundary 3 cycles or more after its request,
+ *   4 for an IRQ. Its entry takes 5 states, a fetch from the code it leaves, its two pushes and
+ *   its read of the vector, and 3 states more when it ends SLEEP.
+ * - Not counted: DRAM refresh and the bus cycles of DMA transfers.
  * - Unconfirmed: the states the multiplier takes, measured on a console only for MULS.W back to
- *   back, and the access time of the MPEG card's registers and ROM.
+ *   back, the access time of the MPEG card's registers and ROM, the wait of an IRQ and of a user
+ *   break on data, and the entry's fetch.
  * README.md, The clock, has the behaviour. */
 
 typedef struct cdblock_options
@@ -572,9 +575,11 @@ CDBLOCK_EXPORT size_t cdblock_serial_pending(const cdblock_board *board);
 
 /* The clock, with CDBLOCK_CLOCK: cycles since reset, time passing without instructions, and the
  * cycles until the next timer event, SCI0 transfer end or SCI1 event whose interrupt is enabled,
- * the serial line's next byte while SCR1 enables RXI and ERI, or the disc drive's next action (0
- * when none is scheduled), so a caller waiting on an idle CPU can skip to it. The library never
- * skips by itself. */
+ * the serial line's next byte while SCR1 enables RXI and ERI, the disc drive's next action, or the
+ * interrupt controller's decision on a request above SR's mask (0 when none is scheduled), so a
+ * caller waiting on an idle CPU can skip to it. The library never skips by itself, but for that
+ * decision on a request that ends SLEEP: a run from SLEEP passes its cycles and enters the
+ * handler. */
 CDBLOCK_EXPORT uint64_t cdblock_clock_cycles(const cdblock_board *board);
 CDBLOCK_EXPORT int cdblock_clock_advance(cdblock_board *board, uint64_t cycles);
 CDBLOCK_EXPORT uint64_t cdblock_clock_next(cdblock_board *board);

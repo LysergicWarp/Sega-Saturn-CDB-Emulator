@@ -99,7 +99,8 @@ class Board final : public Sh1Port, public DrivePort
         advance_events(elapsed);
     }
     // Cycles until the next timer event, timed SCI0 transfer end or SCI1 event whose interrupt is
-    // enabled, the serial line's next byte while SCR1 enables RXI and ERI, or the drive's next action.
+    // enabled, the serial line's next byte while SCR1 enables RXI and ERI, the drive's next action,
+    // or the interrupt controller's decision on a request above SR's mask.
     uint64_t next_event() const;
     Sh1::State &cpu_state()
     {
@@ -303,12 +304,11 @@ class Board final : public Sh1Port, public DrivePort
     bool boundary(uint32_t pc) override;
     void executing(uint32_t pc, uint16_t opcode, bool slot) override;
     void completed(bool branched) override;
-    unsigned interrupt_request(unsigned &vector) override
-    {
-        return sh7034_.interrupt_request(vector);
-    }
+    unsigned interrupt_request(unsigned &vector) override;
     void interrupt_accepted(unsigned vector, unsigned level) override;
     void exception_entered(unsigned vector) override;
+    void entry_started(bool illegal, uint32_t pc, bool woke) override;
+    void entry_completed() override;
     unsigned address_error(uint32_t pc) override;
     bool fetch_break(uint32_t pc) override
     {
@@ -376,8 +376,13 @@ class Board final : public Sh1Port, public DrivePort
     Pipeline pipeline_;
     // With the clock, an instruction is executing and its time passes: its fetch as it starts,
     // each of its data accesses before the access acts, and the rest once it has executed.
-    // in_slot says it runs in a delay slot.
-    bool timing = false, in_slot = false;
+    // in_slot says it runs in a delay slot. An entry no instruction makes passes its time the same
+    // way. entering says it is an interrupt's or an address error's, which takes a fetch from the
+    // code it leaves, its three accesses and five states more. An illegal instruction's takes what
+    // TRAPA does at its address.
+    bool timing = false, in_slot = false, entering = false;
+    // The address of what is being timed: the instruction, or the illegal one of an entry.
+    uint32_t timed_pc = 0;
     Sh7034 sh7034_;
     Interface iface;
     Card card_;
@@ -414,8 +419,11 @@ class Board final : public Sh1Port, public DrivePort
     void address_fault(Master master, const std::string &text);
     uint32_t load_decoded(uint32_t address, unsigned size, Master master);
     void store_decoded(uint32_t address, unsigned size, uint32_t value, Master master);
-    // The executing instruction's data access passes its states on the clock.
+    // The executing instruction's data access passes its states on the clock, as does an access of
+    // an entry.
     void pass_access(uint32_t address, unsigned size, bool write);
+    // An instruction's time starts to pass, with its fetch from pc.
+    void start_timing(uint32_t pc, uint16_t opcode, bool slot);
     // The two bytes past the buffer, or the buffer's first two with the probe mirror.
     uint8_t *probe_at(uint32_t offset)
     {
