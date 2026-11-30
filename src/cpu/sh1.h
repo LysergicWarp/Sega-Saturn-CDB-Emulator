@@ -125,7 +125,8 @@ class Sh1
     bool test_irq = false; // interrupts to evaluate after the instruction, outside a delay slot
 
     Boundary before_instruction(uint32_t pc);
-    void check_interrupts();
+    // True when an exception or an interrupt was entered.
+    bool check_interrupts();
     bool accept_interrupt();
     bool take_address_error();
     // illegal_at is the address of an illegal instruction, whose entry this then is.

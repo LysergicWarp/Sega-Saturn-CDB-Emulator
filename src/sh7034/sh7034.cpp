@@ -926,37 +926,21 @@ unsigned Sh7034::counted(unsigned channel, uint64_t counts)
         if (channel < 4 && request_source(dma[n].chcr) == chcr::RS_IMIA0 + channel && dma_enabled(n))
             requested = true;
     // The counts that only add one go at once, up to each count that does more.
-    auto run = [&](uint64_t left) {
-        while (left)
-        {
-            const uint64_t plain = plain_counts(tm, mode_pwm);
-            if (plain >= left)
-            {
-                tm.tcnt = uint16_t(tm.tcnt + left);
-                break;
-            }
-            tm.tcnt = uint16_t(tm.tcnt + plain);
-            left -= plain + 1;
-            const unsigned flags = count(tm, mode_pwm, buffer_a, buffer_b);
-            raised |= flags;
-            if (flags & tsr::IMFA && requested)
-                dma_service();
-        }
-    };
-    // Otherwise the flags stay set, so past two whole periods only the counter's phase matters.
-    if (!requested && counts > 2 * counter_period)
+    while (counts)
     {
-        run(2 * counter_period);
-        counts -= 2 * counter_period;
-        const unsigned cclr = (tm.tcr & tcr::CCLR) >> tcr::CCLR_SHIFT;
-        uint64_t period = counter_period;
-        if (cclr == tcr::CLEAR_GRA && (mode_pwm || !(tm.tior & tior::IOA2)))
-            period = uint64_t(tm.gra) + 1;
-        if (cclr == tcr::CLEAR_GRB && (mode_pwm || !(tm.tior & tior::IOB2)))
-            period = uint64_t(tm.grb) + 1;
-        counts %= period;
+        const uint64_t plain = plain_counts(tm, mode_pwm);
+        if (plain >= counts)
+        {
+            tm.tcnt = uint16_t(tm.tcnt + counts);
+            break;
+        }
+        tm.tcnt = uint16_t(tm.tcnt + plain);
+        counts -= plain + 1;
+        const unsigned flags = count(tm, mode_pwm, buffer_a, buffer_b);
+        raised |= flags;
+        if (flags & tsr::IMFA && requested)
+            dma_service();
     }
-    run(counts);
     return raised & ~before & tsr::FLAGS;
 }
 

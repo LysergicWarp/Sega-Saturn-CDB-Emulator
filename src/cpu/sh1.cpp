@@ -206,14 +206,14 @@ Sh1::Boundary Sh1::before_instruction(uint32_t pc)
     return Boundary::Execute;
 }
 
-void Sh1::check_interrupts()
+bool Sh1::check_interrupts()
 {
     if (holding)
     {
         recheck = true;
-        return;
+        return false;
     }
-    accept_interrupt();
+    return accept_interrupt();
 }
 
 bool Sh1::take_address_error()

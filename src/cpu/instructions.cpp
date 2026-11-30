@@ -53,7 +53,9 @@ void Sh1::run() {
                 // Cleared first: a request the interrupt controller is still deciding on asks
                 // for the check again.
                 test_irq = false;
-                check_interrupts();
+                // An entry's end is a boundary as well: a higher request decided by then is
+                // accepted before the handler's first instruction, as where a run starts there.
+                if (check_interrupts()) break;
             }
         }
     }

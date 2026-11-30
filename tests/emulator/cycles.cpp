@@ -437,6 +437,66 @@ void interrupt_wait_and_entry()
         CHECK(cdblock_host_command(b, command) == 0);
         CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_instructions(b) == 0);
     }
+    {
+        // A request SR's mask holds off is no event while the controller decides on it. With the
+        // mask lowered under its level, the decision is one again.
+        Board b(p, &clocked);
+        unmask(b);
+        cdblock_cpu cpu = b.cpu();
+        cpu.sr = 0x60;
+        cdblock_set_cpu(b, &cpu);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(b.run(10) == CDBLOCK_EXIT_BUDGET);
+        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(cdblock_clock_next(b) == 0);
+        cpu = b.cpu();
+        cpu.sr = 0x50;
+        cdblock_set_cpu(b, &cpu);
+        CHECK(cdblock_clock_next(b) == 4);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_clock_cycles(b) == 10 + 4 + 9);
+    }
+}
+
+void request_decided_under_a_higher_one()
+{
+    // ITU0's request at level 5 is decided while the controller is still deciding on IRQ6's at
+    // level 6: the boundary accepts ITU0's. IRQ6's is decided by the end of that entry, which
+    // accepts it before the handler's first instruction. So a run of one instruction makes both
+    // entries.
+    constexpr uint32_t irq_handler = 0x9000;
+    Program p = entry_program({80});
+    p.vector(70, irq_handler);
+    Board b(p, &clocked);
+    unmask(b);
+    match_in_ten(b); // requested at cycle 10, decided at 13
+    CHECK(b.run(12) == CDBLOCK_EXIT_BUDGET && cdblock_clock_cycles(b) == 12);
+    CHECK(cdblock_host_command(b, command) == 0); // requested at 12, decided at 16
+    CHECK(b.run(1) == CDBLOCK_EXIT_BUDGET && b.cpu().pc == irq_handler);
+    CHECK(cdblock_clock_cycles(b) == 13 + 9 + 9 && cdblock_instructions(b) == 13);
+    CHECK(b.pushed_pc() == entry_handler && b.peek(b.cpu().r[15] + 8, 4) == 0x400 + 2 * 13);
+    const auto e = b.log(CDBLOCK_LOG_INTERRUPT);
+    CHECK(e.size() == 2 && e[0].value == 80 && e[1].value == 70);
+}
+
+void user_break_on_data_waits()
+{
+    // A user break on a data access waits as an on-chip module's request does: the store at 0x400
+    // takes two cycles, its write the second, and the boundary three cycles on accepts the break.
+    Program p = entry_program({12});
+    p.org(0x400);
+    p.op(store_w);
+    Board b(p, &clocked);
+    b.write(0x05ffff90, 2, ram >> 16);    // BARH
+    b.write(0x05ffff92, 2, ram & 0xffff); // BARL
+    b.write(0x05ffff98, 2, 0x006a);       // BBR: CPU, data, write, word
+    cdblock_cpu cpu = b.cpu();
+    cpu.r[1] = ram;
+    cpu.sr = 0;
+    cdblock_set_cpu(b, &cpu);
+    cdblock_add_stop(b, entry_handler);
+    CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
+    CHECK(cdblock_clock_cycles(b) == 2 + 3 + 9 && cdblock_instructions(b) == 4);
+    CHECK(b.pushed_pc() == 0x400 + 2 * 4 && (b.cpu().sr & 0xf0) == 0xf0);
 }
 
 void interrupt_request_withdrawn()
@@ -545,14 +605,44 @@ void exception_entries()
         CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler && cdblock_clock_cycles(b) == 2 + 8);
         CHECK(b.pushed_pc() == 0x404);
     }
+    // In the buffer DRAM too, after the NOP that opens the row in five cycles. A TRAPA there takes
+    // eleven: three fetches of two states in the open row, the two pushes and the vector's read of
+    // one each, and two states more.
+    for (const uint16_t code : {uint16_t(0xffff), uint16_t(0xc304)})
+    {
+        const Program p = entry_program({4});
+        Board b(p, &clocked);
+        firmware_bsc(b);
+        place(b, buffer, {nop, code, nop, nop}, 0);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler && cdblock_clock_cycles(b) == 5 + 11);
+        CHECK(b.pushed_pc() == buffer + (code == 0xffff ? 2u : 4u));
+    }
 }
 
 void entry_out_of_sleep()
 {
     // In SLEEP the clock passes the controller's decision, and the entry takes three cycles more.
-    Program p = entry_program({70, 80});
+    Program p = entry_program({10, 70, 80});
     p.org(0x400);
     p.sleep();
+    {
+        // A DMA address error ends SLEEP with no decision to wait for: a host word to an odd
+        // address.
+        Board b(p, &clocked);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(b.run() == CDBLOCK_EXIT_SLEEP && cdblock_clock_cycles(b) == 3);
+        b.write(0x05ffff54, 4, 0x0f000001); // DAR1
+        b.write(0x05ffff5a, 2, 1);          // TCR1
+        b.write(0x05ffff48, 2, 1);          // DMAOR: DME
+        b.write(0x05ffff5e, 2, 0x4309);     // CHCR1: from the device with DACK, words, DE
+        const uint16_t words[1] = {0x1234};
+        CHECK(cdblock_host_transfer(b, 1, words, nullptr) == 1);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
+        CHECK(cdblock_clock_cycles(b) == 3 + 3 + 9 && b.pushed_pc() == 0x400);
+        const auto e = b.log(CDBLOCK_LOG_EXCEPTION);
+        CHECK(e.size() == 1 && e[0].value == 10);
+    }
     {
         Board b(p, &clocked);
         unmask(b);
@@ -696,6 +786,8 @@ const std::vector<Test> cycle_tests = {
     {"cycles: SLEEP on the clock", sleep_on_the_clock},
     {"cycles: an interrupt's wait and entry", interrupt_wait_and_entry},
     {"cycles: a request withdrawn in its wait", interrupt_request_withdrawn},
+    {"cycles: a request decided while a higher one waits", request_decided_under_a_higher_one},
+    {"cycles: a user break on data waits", user_break_on_data_waits},
     {"cycles: an entry's fetch, pushes and vector", entry_accesses},
     {"cycles: an address error's and an illegal instruction's entry", exception_entries},
     {"cycles: an entry out of SLEEP", entry_out_of_sleep},

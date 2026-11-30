@@ -521,6 +521,8 @@ An interrupt waits for the interrupt controller, and its entry takes its cycles:
   instruction starts. So a request is accepted at the first instruction boundary 3 cycles or more
   after it, 4 for an IRQ, outside a delay slot and not after LDC, STC, LDS or STS.
 - A request that ends before that boundary enters no handler.
+- The end of an entry is a boundary as well: a higher request decided by then is accepted before
+  the handler's first instruction.
 - The entry takes 5 states, a fetch from the code it leaves, its two pushes and its read of the
   vector: 9 cycles with the code, the stack and the vector table in on-chip memory, one more than
   TRAPA (Programming Manual Figures 7.93 and 7.95). Each access takes the states of its memory and
@@ -543,8 +545,8 @@ What takes no cycles, and what is unconfirmed:
   card's registers and ROM, the precharge in RAS up mode and without burst operation, and the two
   bus cycles of a longword in the on-chip registers' 16-bit half and of a word in their 8-bit half.
 - Unconfirmed of an interrupt: the wait of an IRQ and of a user break on data, the entry's fetch,
-  which is this model's reading of the cycle code in the DRAM adds, and the 3 states out of SLEEP
-  for an address error.
+  which is this model's reading of the cycle code in the DRAM adds, the 3 states out of SLEEP for
+  an address error, and a request accepted at the end of another's entry.
 
 `cdblock_run_cycles` runs with a budget in cycles. `cdblock_run`, `cdblock_run_from_stop` and
 `cdblock_step` keep theirs in instructions.

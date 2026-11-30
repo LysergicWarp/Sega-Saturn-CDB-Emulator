@@ -338,7 +338,7 @@ void user_break()
     p.mov(2, 3); // 0x408
     p.loop();    // 0x40a
     const uint32_t h = handler(p, 0x500, {12});
-    auto armed =[&](uint16_t barl, uint16_t bbr, const cdblock_options *options = nullptr) {
+    auto armed = [&](uint16_t barl, uint16_t bbr, const cdblock_options *options = nullptr) {
         auto b = std::make_unique<Board>(p, options);
         b->write(0x05ffff92, 2, barl);
         b->write(0x05ffff98, 2, bbr);
