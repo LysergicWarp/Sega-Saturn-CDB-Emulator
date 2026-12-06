@@ -252,7 +252,7 @@ bool comsync(const Board &b)
 
 // The drive's strobes run step by step, each answered with 0x41, 0x42 and so on. Checks COMREQ,
 // COMSYNC and each byte received, then the end of the last transfer.
-void exchange(const Board &b, const std::vector<cdblock_strobe> &strobes)
+void link_exchange(const Board &b, const std::vector<cdblock_strobe> &strobes)
 {
     CHECK(cdblock_drive_turn(b) == 1);
     const int n = int(strobes.size());
@@ -292,7 +292,7 @@ void drive_link_frame()
     CHECK(cdblock_drive_feed_strobes(b, standard.data(), standard.size()) == 0);
     for (int round = 1; round <= 2; ++round)
     {
-        exchange(b, standard);
+        link_exchange(b, standard);
         uint8_t sent[13];
         CHECK(cdblock_link_sent(b, sent, sizeof sent) == 13 && sent[0] == 0x41 && sent[12] == 0x4d);
         CHECK(b.log(CDBLOCK_LOG_LINK_SENT).size() == size_t(13 * round) && b.log(CDBLOCK_LOG_LINK_MISSED).empty());
@@ -320,7 +320,7 @@ void drive_link_restart()
     for (unsigned i = 0; i < 13; ++i)
         strobes.push_back({uint8_t(i != 0), uint8_t(0x20 + i)});
     CHECK(cdblock_drive_feed_strobes(b, strobes.data(), strobes.size()) == 0);
-    exchange(b, strobes);
+    link_exchange(b, strobes);
     uint8_t sent[32];
     CHECK(cdblock_link_sent(b, sent, sizeof sent) == 18 && sent[5] == 0x46 && sent[17] == 0x52);
     CHECK(b.log(CDBLOCK_LOG_LINK_SENT).size() == 18 && b.log(CDBLOCK_LOG_LINK_MISSED).empty());
@@ -379,7 +379,7 @@ void drive_link_unmodeled_modes()
     for (unsigned i = 0; i < 13; ++i)
         standard.push_back({uint8_t(i != 0), uint8_t(0x10 + i)});
     CHECK(cdblock_drive_feed_strobes(lenient, standard.data(), standard.size()) == 0);
-    exchange(lenient, standard);
+    link_exchange(lenient, standard);
     CHECK(lenient.log(CDBLOCK_LOG_VIOLATION).size() == 2 && cdblock_link_sent(lenient, nullptr, 0) == 13);
     // Writing SMR0 alone, between two transfers of a link frame, logs it again.
     const cdblock_strobe two[2] = {{0, 0x20}, {1, 0x21}};
