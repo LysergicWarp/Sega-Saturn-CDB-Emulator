@@ -1573,7 +1573,7 @@ void values()
     }
     {
         // The disc drive's fields end with: whether it scans backward and whether it seeks, the
-        // TOC entry, the speed, three times, the seek's target, the position, the mode a seek
+        // TOC's session and entry, the speed, three times, the seek's target, the position, the mode a seek
         // arrives in and the mode. Before them the subcode it took last, the block it sends, the
         // ring seek's answer, the search's fields and the tray's, and before those the last sector
         // state given.
@@ -1585,13 +1585,15 @@ void values()
         CHECK(cdblock_clock_advance(b, 200'000) == 0);
         size_t at = state.size() - board_end - 1;
         const auto back = [&](size_t width) { return at -= width; };
-        const size_t seeking = back(1), speed = back(4 + 4), target = back(24 + 4), position = back(4);
+        const size_t seeking = back(1), toc_session = back(4), speed = back(4 + 4), target = back(24 + 4),
+                     position = back(4);
         const size_t arrival = back(1), mode = back(1), block_frame = back(1 + 4 + 96 + 4);
         const size_t unsearched = back(24 + 96 + 6 + 8 + 4), unreported = back(1 + 4);
         const size_t sector_state = back(1 + 2 + 1);
         refuses(b, state, seeking, 2, "flag");
         refuses(b, state, speed, 0, "drive speed");
         refuses(b, state, speed, 3, "drive speed");
+        refuses(b, state, toc_session + 1, 1, "TOC session");
         refuses(b, state, target + 2, 0x10, "frame address");
         refuses(b, state, position + 2, 0x10, "frame address");
         refuses(b, state, arrival, 9, "drive mode");

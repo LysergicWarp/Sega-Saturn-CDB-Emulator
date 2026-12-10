@@ -24,8 +24,17 @@ constexpr size_t command_byte = 0, command_address = 1, command_index = 4, comma
                  command_speed = 10;
 // Yabause's answer to a ring seek.
 constexpr RingAnswer yabause{0x44f1, {0x09, 0x09, 0x09, 0x09}};
-// The TOC's points after the tracks: the first track, the last track and the lead-out.
-constexpr uint8_t first_track = 0xa0, last_track = 0xa1, lead_out_point = 0xa2;
+// The TOC's points after the tracks: the first track, the last track and the lead-out, and in a
+// multisession disc's lead-in, with ADR 5, the next session's program area (MMC-3, READ TOC/PMA/ATIP
+// format 0010b).
+constexpr uint8_t first_track = 0xa0, last_track = 0xa1, lead_out_point = 0xa2, next_session_point = 0xb0;
+constexpr uint8_t adr_mode_5 = 0x05;
+// The report that ends the TOC: code 9 in the status byte's high nibble, as the firmware acts on
+// codes. //? Its low nibble and the bytes after it are not known: 0 here. Also when a drive sends it,
+// here for a read of a session the disc does not hold, and never for a disc of one session.
+constexpr uint8_t toc_end = 0x90;
+// A session's program area starts 150 frames, its first track's pregap, before that track.
+constexpr uint32_t session_pregap = 150;
 // A raw sector and the bytes from its header on, past the 12 sync bytes.
 constexpr size_t raw_sector = 2352, from_header = raw_sector - 12;
 // The control/ADR byte's bit of a data track.
@@ -123,6 +132,46 @@ const char *DiscDrive::invalid(const std::vector<Track> &list, uint32_t end)
     return nullptr;
 }
 
+const char *DiscDrive::invalid(const std::vector<Track> &list, uint32_t end, const std::vector<Session> &sessions)
+{
+    if (sessions.empty())
+        return nullptr;
+    if (sessions.size() > list.size())
+        return "a disc has 1 to as many sessions as tracks";
+    uint32_t expected = 1;
+    for (size_t i = 0; i < sessions.size(); ++i)
+    {
+        const Session &s = sessions[i];
+        if (s.first_track != expected || s.last_track < s.first_track || s.last_track > list.size())
+            return "each session starts at the track after the one before it, the first at track 1";
+        if (s.lead_out <= list[s.last_track - 1].start)
+            return "a session's lead-out lies after its last track's start";
+        const bool last = i + 1 == sessions.size();
+        if (!last)
+        {
+            // The next session's first track is past this one's last: a session before the last
+            // cannot end at the disc's last track.
+            if (s.last_track == list.size())
+                return "each session but the last ends before the disc's last track";
+            const uint32_t next = list[s.last_track].start;
+            if (next < session_pregap || s.lead_out >= next - session_pregap)
+                return "a session's lead-out lies before the next session's program area, 150 frames before "
+                       "its first track";
+            if (s.next_area)
+                return "only the last session gives a next program area";
+        }
+        else
+        {
+            if (s.last_track != list.size() || s.lead_out != end)
+                return "the last session ends at the last track and the disc's lead-out";
+            if (s.next_area && (s.next_area <= s.lead_out || s.next_area > last_frame_address))
+                return "a next program area lies after the last lead-out and at most at 99:59:74";
+        }
+        expected = s.last_track + 1;
+    }
+    return nullptr;
+}
+
 void DiscDrive::identify(StateIo &io) const
 {
     io.same(uint32_t(Kind::Disc), "another drive");
@@ -149,6 +198,13 @@ void DiscDrive::exchange(StateIo &io)
     });
     io.u32(lead_out);
     io.require(!invalid(tracks, lead_out), "track list");
+    io.each(sessions, 16, [&](Session &session) {
+        io.u32(session.first_track);
+        io.u32(session.last_track);
+        io.u32(session.lead_out);
+        io.u32(session.next_area);
+    });
+    io.require(!invalid(tracks, lead_out, sessions), "session list");
     io.each(spans, 11, [&](Span &span) {
         io.u32(span.start);
         io.u32(span.end);
@@ -190,6 +246,8 @@ void DiscDrive::exchange(StateIo &io)
     io.u32(speed);
     io.require(speed == 1 || speed == 2, "drive speed");
     io.u32(toc_entry);
+    io.u32(toc_session);
+    io.require(toc_session < 256, "TOC session");
     io.flag(seeking);
     io.flag(backward);
 }
@@ -207,7 +265,7 @@ void DiscDrive::start()
     mode = arrival = present ? Mode::Paused : Mode::Empty;
     position = target = first_track_start;
     speed = 2;
-    toc_entry = 0;
+    toc_entry = toc_session = 0;
     seeking = backward = false;
     seek_until = subcode_at = 0;
     unreported = 0;
@@ -288,6 +346,7 @@ void DiscDrive::set_disc(bool in)
         return;
     tracks = {data_track};
     lead_out = latest_lead_out;
+    sessions.clear();
     sectors.clear();
     subcodes.clear();
     spans.clear();
@@ -422,35 +481,64 @@ std::array<uint8_t, Drive::link_frame_size> DiscDrive::report()
         switch (mode)
         {
         case Mode::Toc: {
-            // The lead-in, over and over: each track's start, then point A0 with the first track,
-            // A1 with the last, both BCD as the firmware converts them, and A2 with the lead-out.
-            // Disc type 0. A0 takes the first track's control byte, A1 and A2 the last track's, as
-            // Mednafen gives them, Ymir 41 always: unconfirmed.
+            // The lead-in of the session the TOC read asked for, over and over: each of its tracks'
+            // start, then point A0 with its first track, A1 with its last, both BCD as the firmware
+            // converts them, and A2 with its lead-out. Disc type 0. A0 takes the first track's
+            // control byte, A1 and A2 the last track's, as Mednafen gives them, Ymir 41 always:
+            // unconfirmed. A disc of one session is all of it.
+            size_t first = 0, last = tracks.size() - 1;
+            uint32_t end = lead_out, next_area = 0;
+            if (!sessions.empty())
+            {
+                if (toc_session >= sessions.size())
+                {
+                    b[report_status] = toc_end;
+                    break;
+                }
+                const Session &s = sessions[toc_session];
+                first = s.first_track - 1;
+                last = s.last_track - 1;
+                end = s.lead_out;
+                // Every session but the last announces the next one's program area, and the last
+                // one a next area if the caller gave it.
+                next_area =
+                    toc_session + 1 < sessions.size() ? tracks[s.last_track].start - session_pregap : s.next_area;
+            }
             b[report_status] = toc_status;
-            const size_t n = tracks.size(), entry = toc_entry++ % (n + 3);
+            const size_t n = last - first + 1, entry = toc_entry++ % (n + 3 + (next_area ? size_t(1) : size_t(0)));
             if (entry < n)
             {
-                b[report_control] = tracks[entry].control;
-                b[report_index] = bcd(uint32_t(entry + 1));
-                msf(&b[report_absolute], tracks[entry].start);
+                b[report_control] = tracks[first + entry].control;
+                b[report_index] = bcd(uint32_t(first + entry + 1));
+                msf(&b[report_absolute], tracks[first + entry].start);
             }
             else if (entry == n)
             {
-                b[report_control] = tracks.front().control;
+                b[report_control] = tracks[first].control;
                 b[report_index] = first_track;
-                b[report_absolute] = bcd(1);
+                b[report_absolute] = bcd(uint32_t(first + 1));
             }
             else if (entry == n + 1)
             {
-                b[report_control] = tracks.back().control;
+                b[report_control] = tracks[last].control;
                 b[report_index] = last_track;
-                b[report_absolute] = bcd(uint32_t(n));
+                b[report_absolute] = bcd(uint32_t(last + 1));
+            }
+            else if (entry == n + 2)
+            {
+                b[report_control] = tracks[last].control;
+                b[report_index] = lead_out_point;
+                msf(&b[report_absolute], end);
             }
             else
             {
-                b[report_control] = tracks.back().control;
-                b[report_index] = lead_out_point;
-                msf(&b[report_absolute], lead_out);
+                // B0 with ADR 5: the next program area in the time, the disc's last lead-out as the
+                // outermost in the absolute time (MMC-3, format 0010b). //? The control nibble, here
+                // the last track's, and the count of ADR 5 pointers in the zero byte, here 0.
+                b[report_control] = uint8_t((tracks[last].control & 0xf0) | adr_mode_5);
+                b[report_index] = next_session_point;
+                msf(&b[report_relative], next_area);
+                msf(&b[report_absolute], sessions.back().lead_out);
             }
             break;
         }
@@ -578,8 +666,11 @@ void DiscDrive::obey(DrivePort &port, const std::vector<uint8_t> &bytes, uint64_
                                          std::to_string(target));
         break;
     case cmd_toc:
+        // Byte 1 names the session, counting from 1. //? A real drive's count, and what it takes 0
+        // for: here the first session.
         halt(Mode::Toc);
         toc_entry = 0;
+        toc_session = bytes[command_address] ? bytes[command_address] - 1u : 0u;
         break;
     case cmd_stop:
     case cmd_standby:

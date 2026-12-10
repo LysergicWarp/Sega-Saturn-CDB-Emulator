@@ -890,9 +890,19 @@ landing 4 frames early. A real drive's other timing and answers are not confirme
 sector. A link frame
 the SH-1 did not answer in full carries no command, and the link logs the strobes it missed.
 
+A multisession disc takes its sessions from `cdblock_drive_disc_sessions`, over the tracks: each its
+first and last track and its lead-out. Command `03` reads the lead-in of the session its byte 1
+names, counting from 1, with 0 taken as 1: that session's tracks, A0, A1 and A2, and in every
+session but the last a B0 report with ADR 5, the next session's program area (150 frames before its
+first track) in the time and the disc's last lead-out in the absolute time, as MMC-3's raw TOC
+gives point B0. The last session reports B0 only if the caller gives a next program area. A read of
+a session the disc does not hold reports `90`, the TOC's end, with zeros after it. Unconfirmed: the
+session's count in byte 1, when a real drive sends code 9 and its bytes, B0's control nibble and
+zero byte, and what a drive reports between sessions. A disc of one session reports as before.
+
 Not modeled: the drive's final byte asking for a repeat, which is always `00`, statuses `81` and
-`82`, which this drive never sends, the TOC end report, a second session, the lead-in's own Q, and
-the decoder's handling of audio and its status bits beyond the one the caller gives.
+`82`, which this drive never sends, the lead-in's own Q, and the decoder's handling of audio and its
+status bits beyond the one the caller gives.
 
 Bit 3 of a report's status, whose meaning is unknown, is always clear. Disc authentication sets its
 30-track flag only for a TOC of exactly 30 tracks whose lead-in reports are at least a quarter with

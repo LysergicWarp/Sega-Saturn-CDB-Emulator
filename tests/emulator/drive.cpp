@@ -352,6 +352,99 @@ void disc_drive_toc()
     }
 }
 
+// The lead-in entries of a TOC read: n link frames' status, control/ADR, point, the time's three
+// bytes and the absolute time's, after the link frame that sends the command.
+struct Entry
+{
+    uint8_t status, control, point;
+    uint32_t relative, absolute;
+};
+std::vector<Entry> lead_in(Peer &peer, uint8_t session, size_t n)
+{
+    peer.stage(0x03, uint32_t(session) << 16, 2);
+    peer.link_frame();
+    std::vector<Entry> out;
+    for (size_t i = 0; i < n; ++i)
+    {
+        const auto r = peer.link_frame();
+        CHECK(summed(r) && r[2] == 0);
+        const auto frames = [&](size_t at) {
+            const auto d = [&](uint8_t v) { return uint32_t(v >> 4) * 10 + (v & 15); };
+            return d(r[at]) * 4500 + d(r[at + 1]) * 75 + d(r[at + 2]);
+        };
+        out.push_back({r[0], r[1], r[3], frames(4), frames(8)});
+    }
+    return out;
+}
+
+void disc_drive_sessions()
+{
+    // A disc of two sessions: track 1 in the first, to its lead-out at 10000, tracks 2 and 3 in the
+    // second. Each TOC read reports its session's lead-in, the first with B0 at the second's
+    // program area, and a read past the last the TOC's end.
+    Program p;
+    p.loop();
+    Board b(p, &clocked);
+    const cdblock_session one[1] = {{1, 1, 2000, 0}};
+    CHECK(cdblock_drive_disc_sessions(b, one, 1) == -1 && contains(b.error(), "not the disc drive"));
+    cdblock_drive_config config;
+    cdblock_drive_config_defaults(&config);
+    Peer peer(b, &config);
+    const cdblock_track tracks[3] = {{150, 0x41}, {20000, 0x41}, {40000, 0x01}};
+    CHECK(cdblock_drive_disc_tracks(b, tracks, 3, 60000) == 0);
+    // Session lists the disc cannot have.
+    const cdblock_session from_two[2] = {{2, 2, 10000, 0}, {3, 3, 60000, 0}};
+    const cdblock_session gap[2] = {{1, 1, 10000, 0}, {3, 3, 60000, 0}};
+    const cdblock_session short_of_end[2] = {{1, 1, 10000, 0}, {2, 2, 60000, 0}};
+    const cdblock_session into_pregap[2] = {{1, 1, 19850, 0}, {2, 3, 60000, 0}};
+    const cdblock_session other_lead_out[2] = {{1, 1, 10000, 0}, {2, 3, 59999, 0}};
+    const cdblock_session area_early[2] = {{1, 1, 10000, 5000}, {2, 3, 60000, 0}};
+    const cdblock_session area_behind[2] = {{1, 1, 10000, 0}, {2, 3, 60000, 60000}};
+    const cdblock_session all_first[2] = {{1, 3, 50000, 0}, {4, 4, 60000, 0}};
+    CHECK(cdblock_drive_disc_sessions(b, from_two, 2) == -1 && contains(b.error(), "the first at track 1"));
+    CHECK(cdblock_drive_disc_sessions(b, gap, 2) == -1 && contains(b.error(), "the track after"));
+    CHECK(cdblock_drive_disc_sessions(b, short_of_end, 2) == -1 && contains(b.error(), "last track"));
+    CHECK(cdblock_drive_disc_sessions(b, into_pregap, 2) == -1 && contains(b.error(), "program area"));
+    CHECK(cdblock_drive_disc_sessions(b, other_lead_out, 2) == -1 && contains(b.error(), "lead-out"));
+    CHECK(cdblock_drive_disc_sessions(b, area_early, 2) == -1 && contains(b.error(), "only the last"));
+    CHECK(cdblock_drive_disc_sessions(b, area_behind, 2) == -1 && contains(b.error(), "next program area"));
+    CHECK(cdblock_drive_disc_sessions(b, all_first, 2) == -1 && contains(b.error(), "but the last"));
+    CHECK(cdblock_drive_disc_sessions(b, nullptr, 1) == -1);
+    const cdblock_session two[2] = {{1, 1, 10000, 0}, {2, 3, 60000, 0}};
+    CHECK(cdblock_drive_disc_sessions(b, two, 2) == 0);
+
+    // The first session, over and over: track 1, A0, A1, A2 and B0.
+    auto e = lead_in(peer, 1, 6);
+    CHECK(e[0].status == 0x04 && e[0].control == 0x41 && e[0].point == 0x01 && e[0].absolute == 150);
+    CHECK(e[1].point == 0xa0 && e[1].control == 0x41 && e[1].absolute == 1 * 4500);
+    CHECK(e[2].point == 0xa1 && e[2].control == 0x41 && e[2].absolute == 1 * 4500);
+    CHECK(e[3].point == 0xa2 && e[3].control == 0x41 && e[3].absolute == 10000);
+    CHECK(e[4].point == 0xb0 && e[4].control == 0x45 && e[4].relative == 19850 && e[4].absolute == 60000);
+    CHECK(e[5].point == 0x01);
+    // A read with byte 1 at 0 takes the first session too.
+    e = lead_in(peer, 0, 1);
+    CHECK(e[0].point == 0x01);
+    // The second: tracks 2 and 3, A0 2, A1 3, A2 the disc's lead-out, and no B0.
+    e = lead_in(peer, 2, 6);
+    CHECK(e[0].point == 0x02 && e[0].absolute == 20000 && e[1].point == 0x03 && e[1].control == 0x01);
+    CHECK(e[2].point == 0xa0 && e[2].control == 0x41 && e[2].absolute == 2 * 4500);
+    CHECK(e[3].point == 0xa1 && e[3].control == 0x01 && e[3].absolute == 3 * 4500);
+    CHECK(e[4].point == 0xa2 && e[4].absolute == 60000 && e[5].point == 0x02);
+    // Past the last, the TOC's end with zeros after its status.
+    e = lead_in(peer, 3, 2);
+    CHECK(e[0].status == 0x90 && e[0].control == 0 && e[0].point == 0 && e[0].absolute == 0 && e[1].status == 0x90);
+    // The last session announces a next area when the caller gives one.
+    const cdblock_session open[2] = {{1, 1, 10000, 0}, {2, 3, 60000, 70000}};
+    CHECK(cdblock_drive_disc_sessions(b, open, 2) == 0);
+    e = lead_in(peer, 2, 6);
+    CHECK(e[5].point == 0xb0 && e[5].relative == 70000 && e[5].absolute == 60000);
+    // New tracks are a disc of one session again: the whole TOC, and no end.
+    CHECK(cdblock_drive_disc_tracks(b, tracks, 3, 60000) == 0);
+    e = lead_in(peer, 3, 7);
+    CHECK(e[0].point == 0x01 && e[3].point == 0xa0 && e[5].point == 0xa2 && e[5].absolute == 60000 &&
+          e[6].point == 0x01);
+}
+
 // A Q report with its fields given: relative and absolute times as frames.
 std::vector<uint8_t> report(uint8_t status, uint8_t control, uint8_t track, uint8_t index, uint32_t relative,
                             uint32_t absolute)
@@ -2304,6 +2397,7 @@ const std::vector<Test> drive_tests = {
     {"disc drive link frames and their timing", disc_drive_cadence},
     {"disc drive link at SCI0's bit rate", disc_drive_byte_time},
     {"disc drive TOC", disc_drive_toc},
+    {"disc drive sessions", disc_drive_sessions},
     {"disc drive tracks and their reports", disc_drive_tracks},
     {"disc drive missing and unreadable sectors", disc_drive_sector_states},
     {"disc drive seek cut short", disc_drive_seek_cut_short},

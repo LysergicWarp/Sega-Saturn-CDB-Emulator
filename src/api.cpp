@@ -526,6 +526,23 @@ int cdblock_drive_disc_tracks(cdblock_board *b, const cdblock_track *tracks, siz
     return 0;
 }
 
+int cdblock_drive_disc_sessions(cdblock_board *b, const cdblock_session *sessions, size_t count)
+{
+    auto *disc = dynamic_cast<cdblock::DiscDrive *>(&b->board->drive());
+    if (!disc)
+        return fail(b, "the drive is not the disc drive");
+    if (!sessions && count)
+        return fail(b, "no sessions given");
+    std::vector<cdblock::Session> list;
+    list.reserve(count);
+    for (size_t i = 0; i < count; ++i)
+        list.push_back({sessions[i].first_track, sessions[i].last_track, sessions[i].lead_out, sessions[i].next_area});
+    if (const char *why = disc->invalid_sessions(list))
+        return fail(b, why);
+    disc->set_sessions(std::move(list));
+    return 0;
+}
+
 int cdblock_drive_disc_sector_state(cdblock_board *b, uint32_t frame_address, uint32_t count, int state,
                                     uint16_t status)
 {

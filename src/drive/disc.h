@@ -173,6 +173,14 @@ struct Track
     uint8_t control;
 };
 
+// A session of a multisession disc: its first and last track, numbered from 1, and its lead-out.
+// For the disc's last session next_area is the frame address of a next program area its lead-in
+// announces with point B0, 0 for none. The other sessions announce the next one's and hold 0.
+struct Session
+{
+    uint32_t first_track, last_track, lead_out, next_area;
+};
+
 // The answer to a ring seek: the report word and the four report bytes after the frame address.
 struct RingAnswer
 {
@@ -218,6 +226,14 @@ class DiscDrive final : public Drive
     static const char *invalid(const DiscDriveConfig &config);
     // Why the disc cannot have these tracks and lead-out, or null.
     static const char *invalid(const std::vector<Track> &tracks, uint32_t lead_out);
+    // Why a disc of these tracks and lead-out cannot have these sessions, or null. None is a disc of
+    // one session.
+    static const char *invalid(const std::vector<Track> &tracks, uint32_t lead_out,
+                               const std::vector<Session> &sessions);
+    const char *invalid_sessions(const std::vector<Session> &list) const
+    {
+        return invalid(tracks, lead_out, list);
+    }
 
     DiscDrive(const DiscDriveConfig &settings, uint64_t now) : config(settings)
     {
@@ -281,11 +297,17 @@ class DiscDrive final : public Drive
         subcodes[frame_address] = symbols;
         taken = false;
     }
-    // The disc's tracks and lead-out, which invalid() accepts.
+    // The disc's tracks and lead-out, which invalid() accepts. The disc then has one session.
     void set_tracks(std::vector<Track> list, uint32_t end)
     {
         tracks = std::move(list);
         lead_out = end;
+        sessions.clear();
+    }
+    // The disc's sessions over its tracks, which invalid_sessions() accepts.
+    void set_sessions(std::vector<Session> list)
+    {
+        sessions = std::move(list);
     }
     // count frames from frame_address on hold state, an unreadable sector with decoder status
     // status. A later call wins where they overlap.
@@ -344,6 +366,8 @@ class DiscDrive final : public Drive
     std::map<uint32_t, Subcode> subcodes;
     std::vector<Track> tracks{data_track};
     uint32_t lead_out = latest_lead_out;
+    // The sessions, none for a disc of one.
+    std::vector<Session> sessions;
     std::vector<Span> spans;
     // Whether a disc is in. The tray is open in Mode::Open, and closed without a disc in
     // Mode::Search and Mode::Empty.
@@ -376,6 +400,8 @@ class DiscDrive final : public Drive
     uint32_t position = first_track_start, target = first_track_start;
     uint64_t next_tick = 0, step_at = 0, seek_until = 0;
     unsigned speed = 2, toc_entry = 0;
+    // The session whose lead-in a TOC read reports, from 0. Past the disc's last, the TOC's end.
+    unsigned toc_session = 0;
     bool seeking = false, backward = false;
 
     uint64_t period() const

@@ -355,6 +355,20 @@ typedef struct cdblock_track
 } cdblock_track;
 CDBLOCK_EXPORT int cdblock_drive_disc_tracks(cdblock_board *board, const cdblock_track *tracks, size_t count,
                                              uint32_t lead_out);
+/* The sessions of a multisession disc, over the tracks cdblock_drive_disc_tracks gave: each its
+ * first and last track, numbered from 1, and its lead-out. The first starts at track 1 and each next
+ * one at the track after the last's; the last ends at the last track with the disc's lead-out. A
+ * session's lead-out lies before the next session's program area, 150 frames before its first
+ * track. next_area is the last session's alone: the frame address of a next program area its
+ * lead-in announces with point B0, 0 for none. A TOC read reports the lead-in of the session its
+ * byte 1 names, with B0 in every session but the last, and the TOC's end past the last. Count 0 is
+ * a disc of one session, as a disc put in is, and cdblock_drive_disc_tracks and taking the disc out
+ * drop them. README.md, The disc drive, has the reports. */
+typedef struct cdblock_session
+{
+    uint32_t first_track, last_track, lead_out, next_area;
+} cdblock_session;
+CDBLOCK_EXPORT int cdblock_drive_disc_sessions(cdblock_board *board, const cdblock_session *sessions, size_t count);
 /* The state of count frames from frame_address on. A later call wins where two overlap.
  * - CDBLOCK_SECTOR_PRESENT: a sector, the default.
  * - CDBLOCK_SECTOR_MISSING: no sector. A read hands over nothing there.
