@@ -734,11 +734,8 @@ void Board::executing(uint32_t pc, uint16_t opcode, bool slot)
         logbook_.trace_instruction(executed, pc, opcode, s.sr, s.r[15], s.pr, sh7034_.cycles(), slot);
     }
     // The instruction's cycles pass as it executes, so a timer flag they set requests its interrupt
-    // at its own cycle, and the controller's decision runs from there. SLEEP executes once more as
-    // its wake-up's handler returns, where the chip goes on from the instruction after it: that
-    // pass takes no time.
-    constexpr uint16_t sleep = 0x001b;
-    if (!options.clock || (opcode == sleep && cpu.state.sleep == Sh1::Sleep::Woken))
+    // at its own cycle, and the controller's decision runs from there.
+    if (!options.clock)
         return;
     start_timing(pc, opcode, slot);
 }

@@ -1235,9 +1235,9 @@ void held_interrupt()
 
 void woken()
 {
-    // An interrupt taken in SLEEP ends the sleep: the SLEEP its handler returns to goes on instead
-    // of sleeping again. A state saved inside the handler holds that, and the SLEEP, run here with
-    // interrupts masked, passes.
+    // An interrupt taken in SLEEP ends the sleep and stacks the instruction after it, so nothing
+    // is held in the CPU: in a state saved inside the handler, a SLEEP run with interrupts masked
+    // sleeps.
     Program p;
     p.poke_w(0x05ffff86, 0x0060); // IPRB: IRQ6 at 6
     p.poke_w(0x0a000008, 0x0001); // command flag enabled
@@ -1252,6 +1252,7 @@ void woken()
     Board b(p);
     CHECK(b.run() == CDBLOCK_EXIT_SLEEP && cdblock_host_command(b, command) == 0);
     CHECK(b.run(2) == CDBLOCK_EXIT_BUDGET && b.log(CDBLOCK_LOG_INTERRUPT).size() == 1);
+    CHECK(b.pushed_pc() == sleep_at + 2);
     const auto state = saved(b);
     Board fresh(p);
     shake(b);
@@ -1264,7 +1265,7 @@ void woken()
         cpu.sr = 0xf0;
         cpu.delay = 0;
         CHECK(cdblock_set_cpu(*board, &cpu) == 0);
-        CHECK(board->run(2) == CDBLOCK_EXIT_BUDGET && board->cpu().pc == sleep_at + 4);
+        CHECK(board->run(2) == CDBLOCK_EXIT_SLEEP && board->cpu().pc == sleep_at);
     }
 }
 

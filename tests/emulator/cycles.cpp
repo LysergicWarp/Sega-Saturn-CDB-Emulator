@@ -334,8 +334,8 @@ void card_rom_code()
 
 void sleep_on_the_clock()
 {
-    // SLEEP takes three cycles, and a run by cycles ends in it with the rest of its budget. Once an
-    // interrupt's handler returns, SLEEP executes again and takes none.
+    // SLEEP takes three cycles, and a run by cycles ends in it with the rest of its budget. The
+    // interrupt that ends it stacks the next instruction, where its handler returns.
     Program p;
     p.poke_w(0x05ffff86, 0x0060); // IPRB: IRQ6 at 6
     p.poke_w(0x0a000008, 0x0001); // the command flag enabled
@@ -361,13 +361,9 @@ void sleep_on_the_clock()
     // Asleep, a run passes no cycles.
     CHECK(cdblock_run_cycles(b, 1000, &pc) == CDBLOCK_EXIT_SLEEP && cdblock_clock_cycles(b) == before + 3);
     CHECK(cdblock_host_command(b, command) == 0);
-    cdblock_add_stop(b, sleeping);
     cdblock_add_stop(b, woken);
-    CHECK(cdblock_run_cycles(b, 1000, &pc) == CDBLOCK_EXIT_STOP && pc == sleeping);
-    const uint64_t returned = cdblock_clock_cycles(b), count = cdblock_instructions(b);
-    CHECK(returned > before + 3);
-    CHECK(b.resume() == CDBLOCK_EXIT_STOP && b.cpu().pc == woken);
-    CHECK(cdblock_clock_cycles(b) == returned && cdblock_instructions(b) == count + 1);
+    CHECK(cdblock_run_cycles(b, 1000, &pc) == CDBLOCK_EXIT_STOP && pc == woken);
+    CHECK(cdblock_clock_cycles(b) > before + 3);
 }
 
 // For the entries: NOPs through the on-chip ROM, a cycle each, with the given vectors at a handler
@@ -639,7 +635,7 @@ void entry_out_of_sleep()
         const uint16_t words[1] = {0x1234};
         CHECK(cdblock_host_transfer(b, 1, words, nullptr) == 1);
         CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
-        CHECK(cdblock_clock_cycles(b) == 3 + 3 + 9 && b.pushed_pc() == 0x400);
+        CHECK(cdblock_clock_cycles(b) == 3 + 3 + 9 && b.pushed_pc() == 0x402);
         const auto e = b.log(CDBLOCK_LOG_EXCEPTION);
         CHECK(e.size() == 1 && e[0].value == 10);
     }
@@ -650,7 +646,7 @@ void entry_out_of_sleep()
         CHECK(b.run() == CDBLOCK_EXIT_SLEEP && cdblock_clock_cycles(b) == 3);
         CHECK(cdblock_host_command(b, command) == 0);
         CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
-        CHECK(cdblock_clock_cycles(b) == 3 + 4 + 3 + 9 && b.pushed_pc() == 0x400);
+        CHECK(cdblock_clock_cycles(b) == 3 + 4 + 3 + 9 && b.pushed_pc() == 0x402);
     }
     {
         // A timer's match as the caller brings the clock to it.

@@ -264,7 +264,7 @@ void dma_address_errors()
         const uint16_t words[1] = {0x1234};
         CHECK(cdblock_host_transfer(b, 1, words, nullptr) == 1 && b.peek(0x05ffff5a, 2) == 0 &&
               !(b.peek(0x05ffff5e, 2) & 2));
-        CHECK(b.run(10) == CDBLOCK_EXIT_BUDGET && b.pushed_pc() == 0x400 && b.cpu().pc >= 0x500);
+        CHECK(b.run(10) == CDBLOCK_EXIT_BUDGET && b.pushed_pc() == 0x402 && b.cpu().pc >= 0x500);
     }
 }
 

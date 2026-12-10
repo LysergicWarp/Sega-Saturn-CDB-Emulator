@@ -147,7 +147,7 @@ void Sh1::exchange(StateIo &io)
     io.u32(state.gbr);
     io.u32(state.vbr);
     io.u32(state.delay);
-    io.choice(state.sleep, 3, "SLEEP state");
+    io.choice(state.sleep, 2, "SLEEP state");
     io.flag(holding);
     io.flag(test_irq);
     // SR has no other bits, and a delay slot follows its branch at an even PC. A slot's boundary
@@ -223,9 +223,7 @@ bool Sh1::take_address_error()
         return false;
     // SR.I stays as it is (section 4.1.2). A DMA address error ends SLEEP as an interrupt does
     // (section 19.3.2).
-    const bool woke = state.sleep == Sleep::Waiting;
-    if (woke)
-        state.sleep = Sleep::Woken;
+    const bool woke = wake();
     holding = false;
     enter_exception(vector, state.pc, woke);
     return true;
@@ -240,9 +238,7 @@ bool Sh1::accept_interrupt()
     const unsigned level = port->interrupt_request(vector);
     if (level == 0 || level <= ((state.sr & SH_I) >> 4))
         return error;
-    const bool woke = state.sleep == Sleep::Waiting;
-    if (woke)
-        state.sleep = Sleep::Woken;
+    const bool woke = wake();
     port->entry_started(false, state.pc, woke);
     state.r[15] -= 4;
     port->write32(state.r[15], state.sr);
@@ -252,6 +248,21 @@ bool Sh1::accept_interrupt()
     state.pc = port->read32(state.vbr + 4 * vector);
     port->interrupt_accepted(vector, level);
     port->entry_completed();
+    return true;
+}
+
+bool Sh1::wake()
+{
+    // An exception stacks the start address of the instruction after the one executed (Hardware
+    // Manual Figure 5.3, printed 79, and Table 4.10, printed 64), and sleep mode is left through
+    // the exception handling of an interrupt or a DMA address error (19.3.1 and 19.3.2, printed
+    // 467), which give the stacked address no case of their own. So the handler returns past the
+    // SLEEP, and one that never returns leaves nothing held for the next SLEEP. MAME's SH core
+    // made the same change (fda38ea). Unconfirmed: no SH-1 has been measured out of SLEEP.
+    if (state.sleep != Sleep::Waiting)
+        return false;
+    state.sleep = Sleep::Awake;
+    state.pc += 2;
     return true;
 }
 

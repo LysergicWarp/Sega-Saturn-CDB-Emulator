@@ -321,7 +321,6 @@ a separate unit on the serial link. Three implementations come with the library:
     (Programming Manual 7.4.3). The sums agree where data accesses fall on both kinds of address
     alike.
   - LDC.L into SR followed by an instruction that uses T takes no wait.
-  - SLEEP executes once more as its wake-up's handler returns. That pass takes no cycles.
   - A data access ahead of RTE or a delayed branch takes that instruction's slot without a fetch
     with it on the chip, and its own states here. On a console a loop in the on-chip RAM lost 35
     cycles to an interrupt whose handler in the buffer DRAM ends in a load and RTE, and 33 to a

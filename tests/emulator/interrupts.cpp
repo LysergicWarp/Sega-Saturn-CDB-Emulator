@@ -169,18 +169,48 @@ void sleep_until_interrupt()
     p.pool();
     const uint32_t handler = p.here();
     p.poke_w(0x0a000004, 0x0000);
+    const uint32_t rte_at = p.here();
     p.rte();
     p.nop();
     p.pool();
     p.vector(70, handler);
     Board b(p);
+    cdblock_add_stop(b, handler);
     cdblock_add_stop(b, woken);
     CHECK(b.run() == CDBLOCK_EXIT_SLEEP && b.cpu().pc == sleeping);
     const uint64_t count = cdblock_instructions(b);
     CHECK(b.run() == CDBLOCK_EXIT_SLEEP && cdblock_instructions(b) == count);
     cdblock_host_command(b, command);
-    // The handler returns to SLEEP, which then falls through.
-    CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == woken);
+    // The interrupt stacks the instruction after the SLEEP (Hardware Manual Figure 5.3), and the
+    // handler returns there: the count rises by the handler's instructions, RTE's slot included,
+    // and no more.
+    CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == handler && b.pushed_pc() == woken);
+    CHECK(b.resume() == CDBLOCK_EXIT_STOP && b.cpu().pc == woken);
+    CHECK(cdblock_instructions(b) == count + (rte_at - handler) / 2 + 2);
+}
+
+void sleep_after_a_dropped_frame()
+{
+    // A handler that drops its frame instead of returning leaves nothing held: the next SLEEP it
+    // reaches sleeps.
+    Program p;
+    irq6_setup(p);
+    p.sleep();
+    p.loop();
+    p.pool();
+    const uint32_t handler = p.here();
+    p.poke_w(0x0a000004, 0x0000);
+    p.add(8, 15); // drops the PC and SR the entry stacked
+    const uint32_t second = p.here();
+    p.sleep();
+    const uint32_t past = p.loop();
+    p.pool();
+    p.vector(70, handler);
+    Board b(p);
+    cdblock_add_stop(b, past);
+    CHECK(b.run() == CDBLOCK_EXIT_SLEEP);
+    cdblock_host_command(b, command);
+    CHECK(b.run() == CDBLOCK_EXIT_SLEEP && b.cpu().pc == second);
 }
 
 }
@@ -192,4 +222,5 @@ const std::vector<Test> interrupt_tests = {
     {"LDC holds interrupts", ldc_holds_interrupts},
     {"interrupt priority", interrupt_priority},
     {"sleep until interrupt", sleep_until_interrupt},
+    {"sleep after a dropped frame", sleep_after_a_dropped_frame},
 };

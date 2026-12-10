@@ -1111,13 +1111,9 @@ void Sh1::XTRCT(uint32_t m, uint32_t n) {
 
 /*  SLEEP */
 void Sh1::SLEEP() {
-    if (state.sleep != Sleep::Woken)
-        state.pc -= 2;
-    /* Wait_for_exception; */
-    if (state.sleep == Sleep::Awake)
-        state.sleep = Sleep::Waiting;
-    else if (state.sleep == Sleep::Woken)
-        state.sleep = Sleep::Awake;
+    // Waits at its own address until an exception ends it (Sh1::wake).
+    state.pc -= 2;
+    state.sleep = Sleep::Waiting;
 }
 
 /* Common dispatch. The boundary hook refuses undefined code, so every code here is an instruction. */

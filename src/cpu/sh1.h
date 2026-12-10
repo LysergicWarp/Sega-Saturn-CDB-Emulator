@@ -49,13 +49,12 @@ class Sh1Port
 class Sh1
 {
   public:
-    // SLEEP repeats itself while waiting. An exception wakes it, and once the handler returns it
-    // falls through to the next instruction.
+    // SLEEP stays at itself while waiting. The exception that wakes it stacks the address of the
+    // instruction after it, and the handler returns there.
     enum class Sleep : uint8_t
     {
         Awake,
-        Waiting,
-        Woken
+        Waiting
     };
     struct State
     {
@@ -131,6 +130,9 @@ class Sh1
     bool take_address_error();
     // illegal_at is the address of an illegal instruction, whose entry this then is.
     void enter_exception(unsigned vector, uint32_t pushed_pc, bool woke, const uint32_t *illegal_at = nullptr);
+    // Ends SLEEP for the exception about to be entered, if the CPU is in it: PC moves past the
+    // SLEEP, which the entry then stacks. Whether it did.
+    bool wake();
 
     uint8_t read_byte(uint32_t address)
     {
