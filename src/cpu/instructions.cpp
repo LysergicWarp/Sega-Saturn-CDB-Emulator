@@ -471,7 +471,7 @@ void Sh1::LDCMVBR(uint32_t m) {
 
 /*  LDS     Rm,MACH */
 void Sh1::LDSMACH(uint32_t m) {
-    state.mach = state.r[m];
+    state.mach = mach_bits(state.r[m]);
 }
 
 /*  LDS     Rm,MACL */
@@ -487,7 +487,7 @@ void Sh1::LDSPR(uint32_t m) {
 /*  LDS.L   @Rm+,MACH */
 void Sh1::LDSMMACH(uint32_t m) {
     state.ea = state.r[m];
-    state.mach = read_long(state.ea);
+    state.mach = mach_bits(read_long(state.ea));
     state.r[m] += 4;
 }
 
@@ -525,21 +525,21 @@ void Sh1::MAC_W(uint32_t m, uint32_t n) {
     int32_t ans = int32_t(bit(state.macl, 31)) + dest;
 
     if (state.sr & SH_S) {
-        if (ans == 1) {
-            if (src == 0)
-                state.macl = 0x7fffffff;
-            else if (src == 2)
-                state.macl = 0x80000000;
+        // Saturating, the sum stays in MACL, and an overflow either way sets MACH's bit 0
+        // (Programming Manual 6.30 and 6.31, printed 108-110), where MAME's SH-2 leaves MACH alone.
+        // Unconfirmed: that it leaves MACH's other bits, the manual's operation. The console's
+        // overflows started with MACH at 0.
+        if (ans == 1 && src != 1) {
+            state.macl = src == 0 ? 0x7fffffff : 0x80000000;
+            state.mach |= 1;
         }
     } else {
         state.mach += uint32_t(tempn);
         if (templ > state.macl)
             state.mach += 1;
         // The SH-1's MAC is 42 bits, where MAME's SH-2 keeps 64: after this MAC.W, MACH bits 31..10
-        // follow bit 9 (Programming Manual 6.30). LDS and LDS.L still store all of MACH, and a
-        // saturating MAC.W leaves it, where the SH-1 keeps the low 10 bits sign-extended (6.28) and
-        // an overflow sets bit 0 (6.30).
-        state.mach = (state.mach & 0x3ff) | ((state.mach & 0x200) ? 0xfffffc00u : 0);
+        // follow bit 9 (Programming Manual 6.30).
+        state.mach = mach_bits(state.mach);
     }
 }
 

@@ -211,7 +211,8 @@ CDBLOCK_EXPORT uint64_t cdblock_instructions(const cdblock_board *board);
 
 /* CPU state, memory and registers. Peek and poke have no side effects. Poke reaches RAM, the
  * buffer and the two bytes past it at 0x09080000 only. Bus accesses behave as the CPU's, devices
- * included, without the CPU's checks. */
+ * included, without the CPU's checks. Setting the CPU keeps what the SH-1's registers hold: SR's
+ * flags, and MACH's low 10 bits with bit 9 copied above them. */
 CDBLOCK_EXPORT void cdblock_get_cpu(cdblock_board *board, cdblock_cpu *cpu);
 CDBLOCK_EXPORT int cdblock_set_cpu(cdblock_board *board, const cdblock_cpu *cpu);
 CDBLOCK_EXPORT int cdblock_peek(cdblock_board *board, uint32_t address, uint8_t *bytes, size_t count);

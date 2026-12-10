@@ -33,7 +33,9 @@ def run_rom(name, image, rows):
         r14 = cpu.r[14]
         cpu.sr = (seed & SH_FLAGS) | SH_I
         sr = cpu.sr
-        cpu.macl, cpu.mach = seed ^ 0x87654321, seed
+        # The SH-1's MACH holds 10 bits, bit 9 copied into bits 31 to 10.
+        mach = (seed & 0x3FF) | (0xFFFFFC00 if seed & 0x200 else 0)
+        cpu.macl, cpu.mach = seed ^ 0x87654321, mach
         cpu.gbr, cpu.vbr = seed ^ 0x12345678, seed ^ 0xFEDCBA98
         cpu.r[1], cpu.r[2], cpu.r[3] = source, dest, length
         cpu.r[15], cpu.pr, cpu.pc, cpu.delay = 0x0F001000, STOP, 0x9904 + delta, 0
@@ -55,7 +57,7 @@ def run_rom(name, image, rows):
         case.equal(bd.peek32(0x0F0007A0), b, "accumulator B")
         case.equal(bd.peek(out_start, len(expected)), expected, "output")
         case.check(after.r[15] == 0x0F001000 and after.pr == STOP, "SP/PR restored")
-        case.check(after.r[14] == r14 and after.mach == seed and after.gbr == seed ^ 0x12345678
+        case.check(after.r[14] == r14 and after.mach == mach and after.gbr == seed ^ 0x12345678
                    and after.vbr == seed ^ 0xFEDCBA98, "preserved registers")
         case.equal(after.sr & ~1, sr & ~1, "non-T SR bits")
         case.info["instructions"] = bd.instructions

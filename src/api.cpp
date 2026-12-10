@@ -288,7 +288,7 @@ int cdblock_set_cpu(cdblock_board *b, const cdblock_cpu *cpu)
     s.sr = cpu->sr & cdblock::Sh1::SH_FLAGS;
     s.gbr = cpu->gbr;
     s.vbr = cpu->vbr;
-    s.mach = cpu->mach;
+    s.mach = cdblock::Sh1::mach_bits(cpu->mach);
     s.macl = cpu->macl;
     s.delay = cpu->delay;
     b->board->request_interrupt_check();
