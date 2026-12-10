@@ -273,8 +273,8 @@ Board devices, wired as the SH-1 board in the Saturn PAL service manual
     which raise IRQ7.
   - The host interrupt flags (`0x0a00001e`).
   - The FIFO the SH-1 reads at the data port (`0x0a000000`), and host transfers on DMA channel 1.
-  - Sector bytes on DMA channel 0 with the decoder status (`0x0a00001c`), and the subcode symbol
-    (`0x0a000018`).
+  - Sector words on DMA channel 0 at the drive's pace, gated by bit 7 of the decoder control
+    (`0x0a00001a`), with the decoder status (`0x0a00001c`), and the subcode symbol (`0x0a000018`).
 - MPEG card:
   - Its ROM through CS6, repeating every 512 KB.
   - The status, picture and indexed registers, and the video and audio data ports.
@@ -296,7 +296,8 @@ Board devices, wired as the SH-1 board in the Saturn PAL service manual
   the 20-pin drive. CDB106 reads it at reset and writes `0x1100` rather than 0 to the interface
   chip's `0x0a00001a` when it is high
   ([drive strap](https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Documentation/blob/main/docs/firmware-revisions.md#drive-strap)).
-  What that register's bits 8 and 12 do is unknown, so it is plain storage here.
+  What that register's bits 8 and 12 do is unknown, so they are plain storage here. Its bit 7 is
+  the sector gate ([the disc drive's sectors](#the-disc-drive)).
 
 The drive is a separate component behind one interface (`src/drive/drive.h`), as the real drive is
 a separate unit on the serial link. Three implementations come with the library:
@@ -350,7 +351,8 @@ a separate unit on the serial link. Three implementations come with the library:
 
 Some of the board's behaviour is unknown:
 
-- The interface chip's `0x0a00000c` and `0x0a00001a` are plain storage.
+- The interface chip's `0x0a00000c` is plain storage, and so is `0x0a00001a` but for bit 7, the
+  sector gate.
 - No register is known at `0x0a00000e`, which the firmware does not use. A read of it is a read of
   an unmodeled register.
 - Bit 2 of the transfer control register (`0x0a000002`) reads clear while the FIFO holds words.
@@ -591,7 +593,8 @@ The timers and the devices on the clock:
   the disc drive's next action, or the interrupt controller's decision on a request above SR's
   mask. A caller that knows the CPU is idle can advance by that much instead of running
   instructions. The library never decides that by itself. Each subcode frame of a read is a drive
-  action, 98 a sector period, whether or not flag 5 is enabled.
+  action, 98 a sector period, whether or not flag 5 is enabled. Of a sector's words it counts only
+  the one that ends channel 0's count while the channel's end interrupt is enabled.
 - The Python harness runs the idle loop through an event 4 cycles off or nearer, which may be
   that decision, and skips to any other.
 - A channel started with an external clock, in phase counting, synchronous operation, or
@@ -755,8 +758,31 @@ Reports:
 Sectors:
 
 - While reading, each sector period hands the sector at the position to the decoder input with
-  decoder status 0. The drive raises its header flag and moves it on DMA channel 0, then reports in
-  the next link frame.
+  decoder status 0, then reports in the next link frame. The interface raises its header flag and
+  sets bit 7 of the decoder control (`0x0a00001a`).
+- The sector's 1170 words from the header on follow on DMA channel 0 at the drive's stream: word k
+  at (k + 1) / 1176 of the sector period from the header flag, to the nearest cycle. That is a
+  word every 113 cycles at double speed and 227 at single, the last 680 cycles at double speed
+  (6 word times, the next sector's sync) before the next header. Each word's unit takes its bus
+  states, so the CPU runs between them and code in the DRAM opens its row again after each.
+- The chip requests each word while bit 7 is set. A 0 written there stops the requests until the
+  next header, so a transfer armed after the firmware's clear of bit 7 starts with the next
+  sector. A word the channel does not take is lost.
+- A drive that leaves the read, by a command other than the read going on or by its tray, ends the
+  sector's words. Its log entry comes with its last word, or as its words end, with the words the
+  channel took.
+- On a console with a CDB106 board and a MODE drive at double speed a word moved every 113.3
+  cycles, the 6 word times between sectors fit the gap before the next sector's first word, and a
+  clear of bit 7 stopped the sector's words
+  ([issue #18](https://github.com/LysergicWarp/Sega-Saturn-CDB-Emulator/issues/18)). Unconfirmed:
+  the pace with the stock drive, where the first word falls against the header flag, and what the
+  chip does with a word the channel does not take.
+- On that console the words made code in the DRAM 7.2% slower for a BT to itself and 3.9% for a
+  word load from another row with a BT back; the model gives 7.6% and 6.3%. A unit takes its 5
+  states, and the row's 3 again when it falls among the code's accesses in one row. The console's
+  load pays about 4.4 cycles a word, less than the unit's own states: part of each unit seems to
+  pass in the CPU's cycles without the bus, which the model does not do. Unconfirmed: which cycles.
+- The fed drive's sectors still move at once with `cdblock_decoder_transfer`, with no gate.
 - A sector the caller did not write with `cdblock_drive_disc_sector` has only a mode 1 header, and
   an audio one is silence. Audio sectors reach the decoder input as data sectors do.
 - `cdblock_drive_disc_sector_state` makes sectors missing, unreadable or unreachable. A missing
@@ -892,7 +918,7 @@ The tray and the disc:
 
 The landing:
 
-- A sector reaches DMA channel 0 as it arrives. The CDB105 firmware arms the channel only after the
+- A sector's words reach DMA channel 0 as they arrive. The CDB105 firmware arms the channel only after the
   first two sectors of a read, and counts up to the frame address it asked for.
 - The landing gives it those sectors. With `landing_frames` at 0 the first two sectors pass before
   the channel is armed, so it misses that address and sends the read again, giving the host status

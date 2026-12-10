@@ -711,11 +711,7 @@ void DiscDrive::deliver(DrivePort &port, uint32_t frame_address)
     // An audio sector reaches the decoder input as well, as any sector does, unconfirmed: what the
     // decoder input does with a sector that has no sync pattern is not known.
     const std::vector<uint8_t> bytes(raw.end() - std::ptrdiff_t(from_header), raw.end());
-    const size_t moved = port.sector(bytes, status);
-    char text[16] = "";
-    if (status)
-        std::snprintf(text, sizeof text, "status %04x", unsigned(status));
-    port.note(DrivePort::Note::Sector, frame_address, uint32_t(moved), text);
+    port.sector(frame_address, bytes, status, period());
 }
 
 const Subcode &DiscDrive::symbols_at(uint32_t frame_address)

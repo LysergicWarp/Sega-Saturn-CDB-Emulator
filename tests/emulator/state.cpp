@@ -1515,11 +1515,11 @@ void values()
 {
     // A state whose size and CRC fit, with one field at a value no board holds or cut short, is
     // refused by the part the field is in, and the board is as it was. The fields are found from
-    // the state's end back: every state ends with the board's own 32 bytes, while no error's text
+    // the state's end back: every state ends with the board's own 62 bytes, while no error's text
     // is among them.
     Program p;
     p.loop();
-    constexpr size_t board_end = 32;
+    constexpr size_t board_end = 62;
     const auto refuses = [](const Board &target, std::vector<uint8_t> given, size_t at, uint8_t value,
                             const char *why) {
         given[at] = value;
@@ -1539,6 +1539,9 @@ void values()
         refuses(b, state, taken, 1, "count of sector bytes taken");
         refuses(b, state, write_at, 6, "FIFO position");
         refuses(b, state, read_at, 6, "FIFO position");
+        // The board's own end with 16 bytes after the sector's words, the last of which is its
+        // decoder status: one without a sector is refused.
+        refuses(b, state, state.size() - 16 - 1, 1, "sector words");
         // The interface's fields before those take 66 bytes and the on-chip modules' 990, which end
         // with the clock, the bus's hold, the open row's 5 bytes, a byte of modes logged, the sources that request
         // an interrupt and the cycle each of the 30 began to. No source is past the 30th, and a

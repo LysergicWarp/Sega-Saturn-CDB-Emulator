@@ -12,8 +12,9 @@
 // fixed latency, reporting seeking until then, a read a few frames before its frame address. They
 // reach past the lead-out, where disc authentication's ring lies. While reading the drive hands
 // each sector to the decoder input before the report of the next link frame, an unreadable one
-// with its decoder status and a missing one not at all. Link frames go on in every state, so the
-// SH-1 can always send a command.
+// with its decoder status and a missing one not at all. Its words then reach DMA channel 0 at the
+// stream's pace over that sector period, and a drive that leaves the read ends them (board.h).
+// Link frames go on in every state, so the SH-1 can always send a command.
 //
 // Each sector period it reads, the drive also sends a subcode block: 98 frames evenly spaced over
 // the period, the first marked as the block's start. Frames 0 to 95 carry the sector's 96 symbols
@@ -226,6 +227,12 @@ class DiscDrive final : public Drive
     std::unique_ptr<Drive> clone() const override
     {
         return std::make_unique<DiscDrive>(*this);
+    }
+    // Playing and not seeking: each sector period hands a sector on, and any other state ends the
+    // one being sent, as it ends the subcode block.
+    bool reading() const override
+    {
+        return mode == Mode::Playing && !seeking;
     }
     // The drive's kind and settings.
     void identify(StateIo &io) const override;

@@ -331,6 +331,15 @@ void Board::exchange(StateIo &io)
     drive_.drive->exchange(io);
     io.u64(executed);
     io.u64(next_card_tick);
+    io.u64(sector_start);
+    io.u64(sector_period);
+    io.u32(sector_word);
+    io.u32(sector_moved);
+    io.u32(sector_address);
+    io.u16(sector_status);
+    io.require(sector_period ? sector_word < iface.decoder_words() && sector_moved <= sector_word
+                             : !sector_start && !sector_word && !sector_moved && !sector_address && !sector_status,
+               "sector words");
     io.u32(current_pc);
     // A CPU address error not yet taken, the text of the last one, and the entry of one taken.
     io.flag(cpu_fault);
@@ -351,6 +360,7 @@ void Board::exchange(StateIo &io)
     drive_due = drive_.drive->due();
     // The drive's next action lies ahead of the clock, on every board that has not failed.
     io.require(failed || !drive_due || drive_due > sh7034_.cycles(), "time of the drive's next action");
+    io.require(failed || !sector_period || word_due() > sh7034_.cycles(), "time of the sector's next word");
     // The multiplier is free within a multiply's states of the clock.
     io.require(pipeline_.fits(sh7034_.cycles()), "multiplier time");
     events_moved();
@@ -379,6 +389,9 @@ void Board::reset()
     serial_.reset();
     drive_.drive->reset(sh7034_.cycles());
     drive_due = drive_.drive->due();
+    sector_start = sector_period = 0;
+    sector_word = sector_moved = sector_address = 0;
+    sector_status = 0;
     events_moved();
     cpu_fault = taking_fault = in_fault_entry = false;
     executed = 0;
@@ -927,7 +940,8 @@ void Board::advance_events(uint64_t elapsed)
     for (;;)
     {
         // The devices' events in time order: on a timed link SCI0's transfer ends, SCI1's
-        // transmitter, the serial line's far end and the drive's actions, in that order at one cycle.
+        // transmitter, the serial line's far end, the drive's actions and the sector's words, in
+        // that order at one cycle.
         enum class Next
         {
             None,
@@ -935,6 +949,7 @@ void Board::advance_events(uint64_t elapsed)
             Sci1,
             Line,
             Drive,
+            Word,
             Steal
         } which = Next::None;
         uint64_t next = 0;
@@ -949,6 +964,7 @@ void Board::advance_events(uint64_t elapsed)
         consider(sh7034_.sci1_due(), Next::Sci1);
         consider(serial_.due(), Next::Line);
         consider(drive_due, Next::Drive);
+        consider(word_due(), Next::Word);
         consider(steal_due(), Next::Steal);
         if (!next || next > end)
         {
@@ -974,12 +990,18 @@ void Board::advance_events(uint64_t elapsed)
         {
             sh7034_.steal();
         }
+        else if (which == Next::Word)
+        {
+            sector_next_word();
+        }
         else
         {
             drive_.drive->act(*this);
             drive_due = drive_.drive->due();
             if (drive_due && drive_due <= sh7034_.cycles())
                 fail("the drive did not move its next action on");
+            if (!drive_.drive->reading())
+                sector_end();
         }
     }
     if (end > sh7034_.cycles())
@@ -994,8 +1016,9 @@ uint64_t Board::next_event() const
     unsigned vector = 0;
     uint64_t deciding = 0;
     sh7034_.interrupt_request(vector, (cpu.state.sr & Sh1::SH_I) >> 4, deciding);
+    // Of the sector's words only the one that ends channel 0's count with its interrupt enabled.
     for (const uint64_t due : {sh7034_.timer_event(), drive_due, link_timed() ? sh7034_.sci0_event() : 0,
-                               sh7034_.sci1_event(), serial_.event(), deciding, steal_due()})
+                               sh7034_.sci1_event(), serial_.event(), deciding, steal_due(), count_end_due()})
         if (due && (!best || due - sh7034_.cycles() < best))
             best = due - sh7034_.cycles();
     return best;
@@ -1035,10 +1058,53 @@ bool Board::start_link_frame(Drive::LinkFrame strobes)
     return true;
 }
 
-size_t Board::sector(const std::vector<uint8_t> &bytes, uint16_t status)
+void Board::sector(uint32_t frame_address, const std::vector<uint8_t> &bytes, uint16_t status, uint64_t period)
 {
+    // A sector whose words are still going out ends at the next header.
+    sector_end();
     decoder_input(bytes, status);
-    return iface.decoder_transfer();
+    sector_start = sh7034_.cycles();
+    sector_period = period;
+    sector_word = sector_moved = 0;
+    sector_address = frame_address;
+    sector_status = status;
+    if (!iface.decoder_words())
+        sector_end();
+}
+
+void Board::sector_next_word()
+{
+    if (iface.decoder_word())
+        ++sector_moved;
+    // The unit may have ended the count, or failed on an address error.
+    requests_changed();
+    if (++sector_word >= iface.decoder_words())
+        sector_end();
+}
+
+void Board::sector_end()
+{
+    if (!sector_period)
+        return;
+    char text[16] = "";
+    if (sector_status)
+        std::snprintf(text, sizeof text, "status %04x", unsigned(sector_status));
+    const uint32_t address = sector_address, moved = sector_moved;
+    sector_start = sector_period = 0;
+    sector_word = sector_moved = sector_address = 0;
+    sector_status = 0;
+    log(LogKind::DriveSector, address, moved, text);
+}
+
+uint64_t Board::count_end_due() const
+{
+    if (!sector_period || !iface.decoder_gate())
+        return 0;
+    const uint32_t left = sh7034_.dreq_to_end(0);
+    if (!left)
+        return 0;
+    const uint64_t k = uint64_t(sector_word) + left - 1;
+    return k < iface.decoder_words() ? word_at(k) : 0;
 }
 
 void Board::subcode(uint8_t symbol, bool block_start)

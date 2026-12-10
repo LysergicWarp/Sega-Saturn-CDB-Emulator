@@ -54,6 +54,11 @@ class Drive
     virtual ~Drive() = default;
     // A copy of the drive in its current state, for a copy of the board.
     virtual std::unique_ptr<Drive> clone() const = 0;
+    // Whether the drive reads on, so the sector it handed the decoder input goes on reaching it.
+    virtual bool reading() const
+    {
+        return false;
+    }
     // The kinds of drive, by the numbers a state names them with.
     enum class Kind : uint8_t
     {
@@ -117,9 +122,11 @@ class DrivePort
     // The running link frame's next event, as Link::step counts it.
     virtual unsigned link_step() = 0;
     virtual const std::vector<uint8_t> &link_sent() const = 0;
-    // A sector into the decoder input with its header flag, then on DMA channel 0. Returns the
-    // words the channel took.
-    virtual size_t sector(const std::vector<uint8_t> &bytes, uint16_t status) = 0;
+    // A sector into the decoder input with its header flag, read at frame_address with its decoder
+    // status. Its words follow on DMA channel 0 over period, the drive's sector period, and its log
+    // entry with its last word.
+    virtual void sector(uint32_t frame_address, const std::vector<uint8_t> &bytes, uint16_t status,
+                        uint64_t period) = 0;
     // An audio sector on the drive's data stream, its 2352 bytes, which the interface chip sends on
     // as digital audio, and the drive's speed, 1 single or 2 double.
     virtual void audio(uint32_t frame_address, const uint8_t *raw, unsigned speed) = 0;

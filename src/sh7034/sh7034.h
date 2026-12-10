@@ -130,6 +130,9 @@ class Sh7034
     // mode from the device, word is the device's data. To the device, the unit's data is returned
     // in word. False when the channel is not enabled for an external request.
     bool dreq(unsigned channel, uint16_t &word);
+    // The units left on channel 0 or 1 while it is enabled for an external request with its end
+    // interrupt enabled, 0 otherwise.
+    uint32_t dreq_to_end(unsigned channel) const;
     // With the clock the DMAC's bus cycles hold the bus, each from the end of the one before, and
     // the CPU's next bus cycle waits until bus_free (sections 9.3.4 and 9.3.5). A burst's units, a
     // request's and a DREQ's hold it as they move.

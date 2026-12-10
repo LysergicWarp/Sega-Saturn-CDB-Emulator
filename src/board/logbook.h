@@ -27,7 +27,7 @@ enum class LogKind : uint32_t
     Write,         // a CPU write in a watched range
     DriveCommand,  // a command the drive took
     DriveReport,   // a link frame the drive started
-    DriveSector,   // a sector the drive handed to the decoder input
+    DriveSector,   // a sector the drive handed to the decoder input, with its last word
     SerialSent,    // a byte SCI1 took from TDR1 to send
     SerialLost,    // a byte from the serial line's far end that RDR1 did not take
     DriveAudio,    // an audio sector the drive played

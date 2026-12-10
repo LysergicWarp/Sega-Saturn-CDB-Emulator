@@ -159,8 +159,18 @@ class Board final : public Sh1Port, public DrivePort
     void drive_moved()
     {
         drive_due = drive_.drive->due();
+        if (!drive_.drive->reading())
+            sector_end();
         events_moved();
     }
+    // A sector period holds 1176 word times of the drive's stream: 2352 bytes, of which the decoder
+    // input takes the 1170 words from the header on, word k at (k + 1) / 1176 of the period from
+    // the header flag, to the nearest cycle. The 12 sync bytes are the 6 word times between a
+    // sector's last word and the next header. A word every 113 cycles at double speed, 227 at
+    // single. Measured at double speed with a MODE drive on a console with a CDB106 board, a word
+    // every 113.3 cycles (issue #18). //? The pace with the stock drive, and where the first word
+    // falls against the header flag.
+    static constexpr uint64_t word_slots = 1176;
     // The drive's turn: bit 0 set when it started a link frame, bit 1 when a sector arrived.
     unsigned drive_turn();
     // Words on DREQ1 for DMA channel 1: in for transfers into memory, out for transfers to the host.
@@ -332,7 +342,7 @@ class Board final : public Sh1Port, public DrivePort
     {
         return link_.sent();
     }
-    size_t sector(const std::vector<uint8_t> &bytes, uint16_t status) override;
+    void sector(uint32_t frame_address, const std::vector<uint8_t> &bytes, uint16_t status, uint64_t period) override;
     void subcode(uint8_t symbol, bool block_start) override;
     void audio(uint32_t frame_address, const uint8_t *raw, unsigned speed) override;
     void note(Note kind, uint32_t address, uint32_t value, std::string text) override;
@@ -400,6 +410,28 @@ class Board final : public Sh1Port, public DrivePort
     uint64_t executed = 0;
     // The instruction count of the card's next tick, with device timing.
     uint64_t next_card_tick = 0;
+    // The disc drive's sector whose words reach channel 0: the header flag's cycle and the sector
+    // period, 0 for none, the next word's index and the words the channel took, and the sector's
+    // frame address and decoder status for its log entry.
+    uint64_t sector_start = 0, sector_period = 0;
+    uint32_t sector_word = 0, sector_moved = 0, sector_address = 0;
+    uint16_t sector_status = 0;
+    uint64_t word_at(uint64_t k) const
+    {
+        return sector_start + (sector_period * (k + 1) + word_slots / 2) / word_slots;
+    }
+    // The cycle of the sector's next word, 0 for none.
+    uint64_t word_due() const
+    {
+        return sector_period ? word_at(sector_word) : 0;
+    }
+    // The cycle of the word that ends channel 0's count while its end interrupt is enabled, 0 for
+    // none in this sector.
+    uint64_t count_end_due() const;
+    // The sector's next word.
+    void sector_next_word();
+    // The sector's words end, its log entry with the words moved.
+    void sector_end();
     // The cycle of the drive's next action, 0 for none.
     uint64_t drive_due = 0;
     // The cycle of the next device event, as advance_events last found it. ~0 means there is none,
