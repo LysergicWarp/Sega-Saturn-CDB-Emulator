@@ -159,8 +159,18 @@ class Board final : public Sh1Port, public DrivePort
     void drive_moved()
     {
         drive_due = drive_.drive->due();
+        if (!drive_.drive->reading())
+            sector_end();
         events_moved();
     }
+    // A sector period holds 1176 word times of the drive's stream: 2352 bytes, of which the decoder
+    // input takes the 1170 words from the header on, word k at (k + 1) / 1176 of the period from
+    // the header flag, to the nearest cycle. The 12 sync bytes are the 6 word times between a
+    // sector's last word and the next header. A word every 113 cycles at double speed, 227 at
+    // single. Measured at double speed with a MODE drive on a console with a CDB106 board, a word
+    // every 113.3 cycles (issue #18). //? The pace with the stock drive, and where the first word
+    // falls against the header flag.
+    static constexpr uint64_t word_slots = 1176;
     // The drive's turn: bit 0 set when it started a link frame, bit 1 when a sector arrived.
     unsigned drive_turn();
     // Words on DREQ1 for DMA channel 1: in for transfers into memory, out for transfers to the host.
@@ -225,6 +235,9 @@ class Board final : public Sh1Port, public DrivePort
     {
         cpu.request_check();
     }
+    // A DMA bus cycle's states, held on the bus: a dual address cycle takes those of a CPU access
+    // (WCR1), a single address one those of WCR2 (section 9.3.5). Nothing without the clock.
+    void dma_cycle(uint32_t address, unsigned size, bool write, bool single);
     uint32_t dma_read(uint32_t address, unsigned size)
     {
         return load(address, size, Master::Dma);
@@ -329,7 +342,7 @@ class Board final : public Sh1Port, public DrivePort
     {
         return link_.sent();
     }
-    size_t sector(const std::vector<uint8_t> &bytes, uint16_t status) override;
+    void sector(uint32_t frame_address, const std::vector<uint8_t> &bytes, uint16_t status, uint64_t period) override;
     void subcode(uint8_t symbol, bool block_start) override;
     void audio(uint32_t frame_address, const uint8_t *raw, unsigned speed) override;
     void note(Note kind, uint32_t address, uint32_t value, std::string text) override;
@@ -397,6 +410,28 @@ class Board final : public Sh1Port, public DrivePort
     uint64_t executed = 0;
     // The instruction count of the card's next tick, with device timing.
     uint64_t next_card_tick = 0;
+    // The disc drive's sector whose words reach channel 0: the header flag's cycle and the sector
+    // period, 0 for none, the next word's index and the words the channel took, and the sector's
+    // frame address and decoder status for its log entry.
+    uint64_t sector_start = 0, sector_period = 0;
+    uint32_t sector_word = 0, sector_moved = 0, sector_address = 0;
+    uint16_t sector_status = 0;
+    uint64_t word_at(uint64_t k) const
+    {
+        return sector_start + (sector_period * (k + 1) + word_slots / 2) / word_slots;
+    }
+    // The cycle of the sector's next word, 0 for none.
+    uint64_t word_due() const
+    {
+        return sector_period ? word_at(sector_word) : 0;
+    }
+    // The cycle of the word that ends channel 0's count while its end interrupt is enabled, 0 for
+    // none in this sector.
+    uint64_t count_end_due() const;
+    // The sector's next word.
+    void sector_next_word();
+    // The sector's words end, its log entry with the words moved.
+    void sector_end();
     // The cycle of the drive's next action, 0 for none.
     uint64_t drive_due = 0;
     // The cycle of the next device event, as advance_events last found it. ~0 means there is none,
@@ -404,6 +439,27 @@ class Board final : public Sh1Port, public DrivePort
     // changes clear it through events_moved.
     uint64_t device_due = 0;
     void advance_events(uint64_t elapsed);
+    // The CPU waits here while the DMAC holds the bus: before a bus cycle and before its states without one.
+    void wait_bus();
+    // A CPU bus cycle of states, once the bus is free, holding the bus to its end.
+    void cpu_cycle(unsigned states)
+    {
+        wait_bus();
+        sh7034_.cpu_bus_until(sh7034_.cycles() + states);
+        advance(states);
+        sh7034_.cpu_bus_until(0);
+    }
+    // The cycle of a sleeping CPU's next cycle-steal unit, 0 for none.
+    uint64_t steal_due() const
+    {
+        return cpu.sleeping() && sh7034_.steal_pending() ? sh7034_.bus_free_at() : 0;
+    }
+    // After a CPU bus cycle a cycle-steal channel takes the bus for a unit.
+    void after_cpu_cycle()
+    {
+        if (sh7034_.steal_pending())
+            sh7034_.steal();
+    }
     uint32_t current_pc = 0;
     // A CPU address error raised and not yet taken, one being taken, and its exception's entry, up
     // to the handler's first instruction. Address errors the entry's stacking raises are ignored

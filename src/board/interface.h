@@ -78,7 +78,20 @@ class Interface
 
     // The drive side.
     void decoder_flags(uint16_t bits);
+    // A sector found: its bytes and decoder status loaded, and the decoder control's gate set.
     void decoder_load(const uint8_t *bytes, size_t count, uint16_t status);
+    // The loaded sector's next word, requested on DREQ0 while the gate is set. A word the gate holds
+    // back or channel 0 does not take is dropped. True when the channel took it.
+    bool decoder_word();
+    // The loaded sector's words, and whether the gate lets them through.
+    size_t decoder_words() const
+    {
+        return sector.size() / 2;
+    }
+    bool decoder_gate() const
+    {
+        return (reg(DECODER_CONTROL) & SECTOR_GATE) != 0;
+    }
     // Sector words on DREQ0 until the loaded bytes or channel 0's count run out.
     size_t decoder_transfer();
     void subcode(uint16_t symbol)
@@ -88,12 +101,16 @@ class Interface
 
   private:
     // The registers by offset from BASE: the data port, the transfer control, the IRQ6 and IRQ7
-    // flags and their enables, one not known, CR1..CR4, the subcode symbol, the decoder status and
-    // the host's interrupt flags.
+    // flags and their enables, one not known, CR1..CR4, the subcode symbol, the decoder control and
+    // status and the host's interrupt flags.
     static constexpr uint32_t BASE = 0x0a000000;
     static constexpr unsigned DATA = 0x00, TRANSFER = 0x02, IRQ6_FLAGS = 0x04, IRQ7_FLAGS = 0x06, IRQ6_ENABLES = 0x08,
                               IRQ7_ENABLES = 0x0a, UNKNOWN = 0x0e, CR1 = 0x10, CR4 = 0x16, SUBCODE = 0x18,
-                              DECODER_STATUS = 0x1c, HIRQ = 0x1e;
+                              DECODER_CONTROL = 0x1a, DECODER_STATUS = 0x1c, HIRQ = 0x1e;
+    // The decoder control's gate for DREQ0: set by the chip at each sector header, its words requested
+    // while it is set, so a 0 written stops them until the next header. Measured on a console with a
+    // CDB106 board, issue #18; the control's other bits are plain storage.
+    static constexpr uint16_t SECTOR_GATE = 0x0080;
     // The transfer control's bits as written: words from the host instead of toward it, the FIFO's
     // reset and the transfer enable, whose bit reads set while the FIFO is empty. IRQ6's flags: the
     // host wrote CR4, and it read the fourth response word.

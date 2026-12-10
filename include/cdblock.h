@@ -61,7 +61,10 @@ typedef struct cdblock_board cdblock_board;
  * - An interrupt is accepted at the first instruction boundary 3 cycles or more after its request,
  *   4 for an IRQ. Its entry takes 5 states, a fetch from the code it leaves, its two pushes and
  *   its read of the vector, and 3 states more when it ends SLEEP.
- * - Not counted: DRAM refresh and the bus cycles of DMA transfers.
+ * - A DMA transfer's bus cycles hold the bus, a unit a read and a write cycle (a single address one
+ *   a cycle at WCR2's states), and the CPU stands still until they end: all of a burst's at once,
+ *   one unit after each of the CPU's bus cycles in cycle-steal mode.
+ * - Not counted: DRAM refresh.
  * - Unconfirmed: the states the multiplier takes, measured on a console only for MULS.W back to
  *   back, the access time of the MPEG card's registers and ROM, the wait of an IRQ and of a user
  *   break on data, and the entry's fetch.
@@ -109,8 +112,8 @@ typedef struct cdblock_cpu
 #define CDBLOCK_LOG_WRITE 12     /* a CPU write in a watched range: address, size, value */
 /* The disc drive's entries. A command, obeyed or refused (text says why): command in value, its
  * frame address in address, bytes in text. A link frame it started: its report's status in value,
- * position in address, bytes in text. A sector it read: frame address in address, the words DMA
- * channel 0 took in value. */
+ * position in address, bytes in text. A sector it read, logged with its last word or as its words
+ * end: frame address in address, the words DMA channel 0 took in value. */
 #define CDBLOCK_LOG_DRIVE_COMMAND 13
 #define CDBLOCK_LOG_DRIVE_REPORT 14
 #define CDBLOCK_LOG_DRIVE_SECTOR 15
@@ -575,7 +578,8 @@ CDBLOCK_EXPORT size_t cdblock_serial_pending(const cdblock_board *board);
 
 /* The clock, with CDBLOCK_CLOCK: cycles since reset, time passing without instructions, and the
  * cycles until the next timer event, SCI0 transfer end or SCI1 event whose interrupt is enabled,
- * the serial line's next byte while SCR1 enables RXI and ERI, the disc drive's next action, or the
+ * the serial line's next byte while SCR1 enables RXI and ERI, the disc drive's next action, the word
+ * of a disc sector that ends DMA channel 0's count while its end interrupt is enabled, or the
  * interrupt controller's decision on a request above SR's mask (0 when none is scheduled), so a
  * caller waiting on an idle CPU can skip to it. The library never skips by itself, but for that
  * decision on a request that ends SLEEP: a run from SLEEP passes its cycles and enters the

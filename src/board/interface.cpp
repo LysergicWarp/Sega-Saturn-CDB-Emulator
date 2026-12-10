@@ -269,6 +269,17 @@ void Interface::decoder_load(const uint8_t *bytes, size_t count, uint16_t status
     sector.assign(bytes, bytes + count);
     sector_taken = 0;
     reg(DECODER_STATUS) = status;
+    reg(DECODER_CONTROL) |= SECTOR_GATE;
+}
+
+bool Interface::decoder_word()
+{
+    if (sector.size() - sector_taken < 2)
+        return false;
+    uint16_t word = uint16_t(sector[sector_taken] << 8 | sector[sector_taken + 1]);
+    sector_taken += 2;
+    // What the chip does with a word the channel does not take is unconfirmed: here it is lost.
+    return decoder_gate() && board->sh7034().dreq(0, word);
 }
 
 size_t Interface::decoder_transfer()
