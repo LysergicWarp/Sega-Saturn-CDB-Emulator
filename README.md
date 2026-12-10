@@ -435,14 +435,19 @@ The [CD-block SH-1 demo](https://github.com/LysergicWarp/Sega-Saturn-CDblock-SH1
 
 ## Device timing
 
-`CDBLOCK_DEVICE_TIMING` lets two devices act on their own, counted in instructions, so that a
-caller can write a command and wait for the answer with no event of its own.
+`CDBLOCK_DEVICE_TIMING` lets two devices act on their own, so that a caller can write a command and
+wait for the answer with no event of its own.
 
-- The MPEG card pulses its video and audio data requests, TIOCA1 and TIOCA0, every
-  `CDBLOCK_CARD_PERIOD` instructions, as a card that always has room does. The firmware's checks of
-  the card wait for these edges.
-- After each reset the card's video interrupt on TIOCB2 falls once, one to two periods after ITU2
-  is set to capture that edge. The firmware's startup check waits for it.
+- The MPEG card pulses its video and audio data requests, TIOCA1 and TIOCA0, as a card that always
+  has room does. The firmware's checks of the card wait for these edges.
+  - Without `CDBLOCK_CLOCK`, both every `CDBLOCK_CARD_PERIOD` instructions.
+  - With it, on the clock: video every `CDBLOCK_CARD_VIDEO_CYCLES` cycles and audio every
+    `CDBLOCK_CARD_AUDIO_CYCLES`, from the reset. They go on while the CPU sleeps and while the
+    caller advances the clock, and `cdblock_clock_next` counts them. The periods are one word at a
+    Video CD stream's rates (1,151,929.1 bit/s of video, 224,000 of audio) at 20 MHz, unconfirmed:
+    a card's requests are not measured.
+- After each reset the card's video interrupt on TIOCB2 falls once, one to two video periods after
+  ITU2 is set to capture that edge. The firmware's startup check waits for it.
 - The transfer FIFO holds `CDBLOCK_FIFO_WORDS` words for either direction. The interface requests
   DMA channel 1 while the transfer is enabled and the FIFO can serve it, with room toward the host
   or words from it.
@@ -451,8 +456,8 @@ caller can write a command and wait for the answer with no event of its own.
   directly.
 
 Both are behavioural, since the card's timing and the FIFO's control bits are not documented. Ymir
-gives the FIFO's depth. The timing stands still while the CPU sleeps, and the caller's other device
-events work as without it.
+gives the FIFO's depth. Counted in instructions, the timing stands still while the CPU sleeps. The
+caller's other device events work as without it.
 
 The transfer control register (`0x0a000002`) sets the transfer up. In the emulator's model bit 2
 enables it, bit 0 sets its direction from the host, and bit 1 resets the FIFO. The bits are

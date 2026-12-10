@@ -317,7 +317,9 @@ const cdblock_options cardless_options{CDBLOCK_CLOCK | CDBLOCK_DEVICE_TIMING, nu
 
 // A counter in r0, stored and then a SLEEP each pass, with SR.I at 0. ITU0's compare match A has a
 // handler that clears the flag and counts at 0x0f000200, IRQ6 and IRQ7 each one that clears the
-// interface's flags of theirs, and the DMA address error and the user break one that returns.
+// interface's flags of theirs, and the DMA address error and the user break one that returns. The
+// three handlers nest by level and save nothing, so each has registers of its own: r8 to r11 for
+// ITU0's, r12 and r13 for IRQ6's, r4 and r5 for IRQ7's.
 Program machine_program()
 {
     Program p;
@@ -344,16 +346,16 @@ Program machine_program()
     p.nop();
     p.pool();
     const uint32_t irq6 = p.here();
-    p.li(8, 0x0a000004);
-    p.mov(0, 9);
-    p.store_w(9, 8);
+    p.li(12, 0x0a000004);
+    p.mov(0, 13);
+    p.store_w(13, 12);
     p.rte();
     p.nop();
     p.pool();
     const uint32_t irq7 = p.here();
-    p.li(8, 0x0a000006);
-    p.mov(0, 9);
-    p.store_w(9, 8);
+    p.li(4, 0x0a000006);
+    p.mov(0, 5);
+    p.store_w(5, 4);
     p.rte();
     p.nop();
     p.pool();
@@ -1515,11 +1517,11 @@ void values()
 {
     // A state whose size and CRC fit, with one field at a value no board holds or cut short, is
     // refused by the part the field is in, and the board is as it was. The fields are found from
-    // the state's end back: every state ends with the board's own 32 bytes, while no error's text
+    // the state's end back: every state ends with the board's own 48 bytes, while no error's text
     // is among them.
     Program p;
     p.loop();
-    constexpr size_t board_end = 32;
+    constexpr size_t board_end = 48;
     const auto refuses = [](const Board &target, std::vector<uint8_t> given, size_t at, uint8_t value,
                             const char *why) {
         given[at] = value;

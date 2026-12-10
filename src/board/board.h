@@ -100,7 +100,8 @@ class Board final : public Sh1Port, public DrivePort
     }
     // Cycles until the next timer event, timed SCI0 transfer end or SCI1 event whose interrupt is
     // enabled, the serial line's next byte while SCR1 enables RXI and ERI, the drive's next action,
-    // or the interrupt controller's decision on a request above SR's mask.
+    // the card's next data request, or the interrupt controller's decision on a request above SR's
+    // mask.
     uint64_t next_event() const;
     Sh1::State &cpu_state()
     {
@@ -395,8 +396,16 @@ class Board final : public Sh1Port, public DrivePort
 
     std::vector<uint8_t> covered;
     uint64_t executed = 0;
-    // The instruction count of the card's next tick, with device timing.
+    // The instruction count of the card's next tick, with device timing and no clock.
     uint64_t next_card_tick = 0;
+    // With device timing and the clock, the cycles of the card's next video and audio requests, 0
+    // for none (no card).
+    uint64_t card_video_due = 0, card_audio_due = 0;
+    // Whether the card's requests are clock events.
+    bool card_on_clock() const
+    {
+        return options.device_timing && options.clock && card_.present();
+    }
     // The cycle of the drive's next action, 0 for none.
     uint64_t drive_due = 0;
     // The cycle of the next device event, as advance_events last found it. ~0 means there is none,

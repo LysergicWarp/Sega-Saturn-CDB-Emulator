@@ -6,6 +6,8 @@
 //
 // With device timing the card pulses its data requests and raises its video interrupt on its own,
 // because the firmware waits for both to find the card. The real card's timing is not documented.
+// Without the clock it acts every period instructions. With it, each request line keeps its own
+// time on the clock (video_cycles, audio_cycles), also while the CPU sleeps.
 //
 // Registers:
 // - 0x0a100000: status. Reads take the words the caller queued, else the last word written.
@@ -36,6 +38,13 @@ class Card
 {
   public:
     static constexpr unsigned period = 64;
+    // With the clock, the cycles between two data requests: one word at the Video CD stream's
+    // rates, at the board's 20 MHz. A Video CD carries 1,151,929.1 bit/s of MPEG-1 video and
+    // 224,000 bit/s of MPEG-1 audio (IEC 62107, the White Book): 71,996 and 14,000 words a second,
+    // a word every 277.8 and 1,428.6 cycles. //? A card's requests are not measured: one with room
+    // in its input buffer may ask faster than the stream's average, and an idle one may not ask at
+    // all. TIOCA1 and TIOCA0 on a console with a card playing would settle it.
+    static constexpr uint64_t video_cycles = 278, audio_cycles = 1429;
     // The ROM on SA0..SA18, and the card memory's words.
     static constexpr uint32_t rom_size = 0x80000, memory_words = 0x40000;
 
@@ -55,8 +64,16 @@ class Card
     void exchange(StateIo &io);
     // What a state is saved from: whether there is a card, and its ROM's CRC-32.
     void identify(StateIo &io) const;
-    // The card's own turn under device timing.
-    void tick();
+    // The card's own turn under device timing without the clock: both data requests.
+    void tick()
+    {
+        video_request();
+        audio_request();
+    }
+    // One data request under device timing: video on TIOCA1, with the video interrupt on TIOCB2
+    // once per reset, and audio on TIOCA0.
+    void video_request();
+    void audio_request();
 
     uint8_t rom_byte(uint32_t offset) const
     {

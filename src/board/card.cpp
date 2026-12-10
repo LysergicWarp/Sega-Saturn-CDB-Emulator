@@ -79,13 +79,17 @@ void Card::reset()
     pointer = 0;
 }
 
-void Card::tick()
+void Card::audio_request()
+{
+    if (present())
+        board->sh7034().pin_pulse(0, false);
+}
+
+void Card::video_request()
 {
     if (!present())
         return;
-    // The data requests: TIOCA1 for video, TIOCA0 for audio.
     board->sh7034().pin_pulse(1, false);
-    board->sh7034().pin_pulse(0, false);
     // The video interrupt on TIOCB2, once per reset.
     if (!video_interrupt_sent && board->sh7034().captures_falling(2, true))
     {
