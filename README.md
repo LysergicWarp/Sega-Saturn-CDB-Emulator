@@ -33,8 +33,7 @@ ROM dump the caller supplies.
   eight MPEG cards run on dumps you supply.
 
 It is not cycle accurate. With the clock an instruction takes the cycles of its kind and of the
-memory it uses, but DRAM refresh and exception entry take none, and the disc
-drive's timing is a guess. MPEG decoding and disc images are not modeled
+memory it uses, and the disc drive's timing is a guess. MPEG decoding and disc images are not modeled
 ([what it does not model](#what-it-does-not-model)).
 
 By default the board has no clock. Devices act only when the caller raises their events, and the
@@ -308,9 +307,8 @@ a separate unit on the serial link. Three implementations come with the library:
 
 ## What it does not model
 
-- DRAM refresh, which takes no cycles ([the clock](#the-clock)), and without the clock the bus
-  cycles of DMA transfers. Without the clock, counters change only when the CPU or the caller
-  writes them.
+- Without the clock, DRAM refresh and the bus cycles of DMA transfers, which take no cycles
+  ([the clock](#the-clock)), and counters change only when the CPU or the caller writes them.
 - The pipeline stage by stage. Each instruction is charged its own fetch and data accesses, where
   on the chip a data access shares its slot with the fetch of the third instruction after it
   (Programming Manual 7.4.1).
@@ -556,11 +554,26 @@ A DMA transfer's bus cycles hold the bus, and the CPU waits for them:
   opens its row again. From on-chip RAM to on-chip RAM, 2 a word in either mode. The tests take
   a console's figures for each move beside a loop in on-chip RAM or in the DRAM, in either mode.
 
+DRAM refresh, with RCR's RFSHE set and RMODE clear (Hardware Manual 8.5.6):
+
+- RTCNT counts the clock RTCSR's CKS selects, φ/2 to φ/4096, from a divider taken to run from
+  reset as the ITU's is. A match with RTCOR sets CMF, which requests CMI with CMIE set, and RTCNT
+  clears at the next count, unconfirmed: the manual does not say whether at the match itself.
+- Each match takes a CAS-before-RAS refresh of three states, TRp, TRr and TRc, and RLW's waits
+  when WCR1's RW1 is set (Figure 8.30): 4 states with RLW 0 at long pitch. It follows the CPU's
+  bus cycle under way, and halts a DMA burst under way (page 171).
+- The DRAM's cycles and the writes to any other external space wait for it, the CPU's and the
+  DMAC's. The on-chip memories and modules, and the reads of the other external spaces, go on
+  beside it (Table 8.11), so code in on-chip memory loses nothing to it.
+- It closes the DRAM's row, in RAS down mode as well (page 157). Code in the DRAM loses
+  the refresh's states and the reopening of its row: 7 cycles a refresh at long pitch with RLW 0.
+- A match while the last refresh is still under way is taken as that one, so a period shorter
+  than a refresh leaves the CPU a bus cycle between them, unconfirmed.
+
 What takes no cycles, and what is unconfirmed:
 
-- DRAM refresh, which also leaves the open row as it is.
-- The 2 to 4% between the rules and the console's figures is not modeled. Refresh is the likely
-  part.
+- The 2 to 4% between the rules and the console's figures was measured with no refresh in the
+  rules, and has not been compared with it.
 - Unconfirmed: the multiplier's states but for MULS.W back to back, the access times of the MPEG
   card's registers and ROM, the precharge in RAS up mode and without burst operation, and the two
   bus cycles of a longword in the on-chip registers' 16-bit half and of a word in their 8-bit half.

@@ -64,7 +64,10 @@ typedef struct cdblock_board cdblock_board;
  * - A DMA transfer's bus cycles hold the bus, a unit a read and a write cycle (a single address one
  *   a cycle at WCR2's states), and the CPU stands still until they end: all of a burst's at once,
  *   one unit after each of the CPU's bus cycles in cycle-steal mode.
- * - Not counted: DRAM refresh.
+ * - With CKS selecting a clock, RTCNT counts it and each match with RTCOR sets CMF. With RFSHE
+ *   set and RMODE clear a match takes a CAS-before-RAS refresh of three states, and RLW's waits
+ *   with RW1 set. The DRAM's cycles and the writes to external space wait for it, and it closes
+ *   the DRAM's row.
  * - Unconfirmed: the states the multiplier takes, measured on a console only for MULS.W back to
  *   back, the access time of the MPEG card's registers and ROM, the wait of an IRQ and of a user
  *   break on data, and the entry's fetch.

@@ -1539,13 +1539,21 @@ void values()
         refuses(b, state, taken, 1, "count of sector bytes taken");
         refuses(b, state, write_at, 6, "FIFO position");
         refuses(b, state, read_at, 6, "FIFO position");
-        // The interface's fields before those take 66 bytes and the on-chip modules' 990, which end
-        // with the clock, the bus's hold, the open row's 5 bytes, a byte of modes logged, the sources that request
-        // an interrupt and the cycle each of the 30 began to. No source is past the 30th, and a
+        // The interface's fields before those take 66 bytes and the on-chip modules' 1016, which end
+        // with the clock, the bus's hold, the refresh timer's 18, the open row's 5 bytes, a byte of modes logged,
+        // the sources that request an interrupt and the cycle each of the 31 began to. No source is past the 31st, a
         // request began no later than the clock, here at 0.
-        const size_t modules = read_at - 66 - 990, requesting = modules + 990 - 30 * 8 - 4;
-        refuses(b, state, requesting + 3, 0x40, "interrupt requests");
+        const size_t modules = read_at - 66 - 1016, requesting = modules + 1016 - 31 * 8 - 4;
+        refuses(b, state, requesting + 3, 0x80, "interrupt requests");
         refuses(b, state, requesting + 4, 1, "time of an interrupt request");
+        // The refresh timer's next match is 24 bytes back, 16 after the clock, and is past it.
+        const size_t match = requesting - 24;
+        auto late = state;
+        late[match - 16] = 1;
+        refuses(b, late, match, 1, "refresh match");
+        // The bus's hold, before it, and the last refresh's, after it, stay near the clock.
+        refuses(b, state, match - 4, 1, "bus held");
+        refuses(b, state, match + 8, 8, "bus held");
         // Before the modules the pipeline's 13: the fetched pair's address, which is the second
         // half of a longword, the multiplier's cycle and the register just loaded, at most 17.
         const size_t pipeline = modules - 13;

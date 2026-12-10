@@ -978,6 +978,134 @@ void dma_while_the_cpu_sleeps()
     // No unit left: what comes next, if anything, is a link frame of the drive's.
     CHECK(cdblock_clock_next(b) == 0 || cdblock_clock_next(b) > 2);
 }
+
+// RCR, RTCSR, RTCNT and RTCOR, each written as a word with its password in the upper byte.
+constexpr uint32_t rcr = 0x05ffffac, rtcsr = 0x05ffffae, rtcnt = 0x05ffffb0, rtcor = 0x05ffffb2;
+
+// The cycles 200 NOPs take at address, with the refresh timer at φ/2 matching RTCOR every 100 cycles.
+uint64_t refreshed_cycles(uint32_t address, uint8_t refresh, uint16_t wcr1)
+{
+    Program p;
+    p.sled();
+    Board b(p, &clocked);
+    firmware_bsc(b, wcr1);
+    b.write(rtcor, 2, 0x9600 | 49);
+    b.write(rcr, 2, 0x5a00 | refresh);
+    b.write(rtcsr, 2, 0xa508); // φ/2
+    if (address == buffer)
+        place(b, buffer, std::vector<uint16_t>(200, nop), 0);
+    return cycles_of(b, 200);
+}
+
+void refresh_holds_the_bus()
+{
+    // Code in the DRAM: each refresh holds the next fetch, which then opens the row again (three states more at long
+    // pitch). RCR 0x80 refreshes with one wait (RLW 0, RW1 set: four states), 0xb0 with four (seven); at short pitch,
+    // RW1 clear, with no waits: three states and the reopening's three. Off, the code takes what it took.
+    const uint64_t off = refreshed_cycles(buffer, 0x00, 0xffff);
+    CHECK(off == 5 + 199 * 2);
+    CHECK(refreshed_cycles(buffer, 0x80, 0xffff) == off + 4 * (4 + 3));
+    CHECK(refreshed_cycles(buffer, 0xb0, 0xffff) == off + 4 * (7 + 3));
+    CHECK(refreshed_cycles(buffer, 0x80, 0xfdff) == 4 + 199 + 2 * (3 + 3));
+    // Self-refresh takes no cycle, and code in the on-chip ROM goes in parallel with the refresh (Table 8.11).
+    CHECK(refreshed_cycles(buffer, 0xc0, 0xffff) == off);
+    CHECK(refreshed_cycles(0x400, 0xb0, 0xffff) == refreshed_cycles(0x400, 0x00, 0xffff));
+}
+
+void refresh_halts_a_burst()
+{
+    // A burst of 64 words from the DRAM to the DRAM holds 640 cycles; the six refreshes of four states that fall in
+    // it hold 24 more (p. 171). Then the code's first fetch opens its row.
+    uint64_t clocks[2];
+    const uint8_t refresh[2] = {0x00, 0x80};
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        Program p;
+        Board b(p, &clocked);
+        firmware_bsc(b);
+        b.write(sar0, 4, 0x09002000);
+        b.write(dar0, 4, 0x09004000);
+        b.write(tcr0, 2, 64);
+        b.write(chcr0, 2, auto_burst);
+        b.write(rtcor, 2, 0x9600 | 49);
+        b.write(rcr, 2, 0x5a00 | refresh[i]);
+        b.write(rtcsr, 2, 0xa508);
+        b.write(dmaor, 2, 1);
+        place(b, buffer, std::vector<uint16_t>(8, nop), 0);
+        clocks[i] = cycles_of(b, 1);
+    }
+    CHECK(clocks[0] == 640 + 5 && clocks[1] == clocks[0] + 6 * 4);
+}
+
+void refresh_faster_than_itself()
+{
+    // RTCOR 0 at φ/2 matches every two cycles, and a refresh takes seven: a match while one is under way is taken as
+    // that one, so a burst ends and the CPU gets a bus cycle between refreshes.
+    Program p;
+    Board b(p, &clocked);
+    firmware_bsc(b);
+    b.write(sar0, 4, 0x09002000);
+    b.write(dar0, 4, 0x09004000);
+    b.write(tcr0, 2, 64);
+    b.write(chcr0, 2, auto_burst);
+    b.write(rtcor, 2, 0x9600);
+    b.write(rcr, 2, 0x5ab0);
+    b.write(rtcsr, 2, 0xa508);
+    b.write(dmaor, 2, 1);
+    place(b, buffer, std::vector<uint16_t>(100, nop), 0);
+    const uint64_t cycles = cycles_of(b, 100);
+    CHECK(cycles > 640 + 100 * 7 && cycles < 8000);
+}
+
+void refresh_timer_counts()
+{
+    // RTCNT counts φ/8 to RTCOR and clears, setting CMF, which a 0 written clears only after a read of 1. A count past
+    // RTCOR goes through FF first.
+    Program p;
+    Board b(p, &clocked);
+    b.write(rtcor, 2, 0x9609);
+    b.write(rtcsr, 2, 0xa510); // φ/8
+    b.write(rtcnt, 2, 0x0050); // a wrong password: ignored
+    cdblock_clock_advance(b, 79);
+    CHECK(b.peek(rtcnt + 1, 1) == 9 && b.peek(rtcsr + 1, 1) == 0x10);
+    cdblock_clock_advance(b, 1);
+    CHECK(b.peek(rtcnt + 1, 1) == 0 && b.peek(rtcsr + 1, 1) == 0x90);
+    b.write(rtcsr, 2, 0xa510); // CMF written 0 before it was read
+    CHECK(b.peek(rtcsr + 1, 1) == 0x90);
+    b.read(rtcsr, 2);
+    b.write(rtcsr, 2, 0xa510);
+    CHECK(b.peek(rtcsr + 1, 1) == 0x10);
+    b.write(rtcnt, 2, 0x69c8); // 200, past RTCOR: 56 counts to FF's wrap, 10 more to the match
+    cdblock_clock_advance(b, 8 * 66 - 1);
+    CHECK(b.peek(rtcsr + 1, 1) == 0x10);
+    cdblock_clock_advance(b, 1);
+    CHECK(b.peek(rtcsr + 1, 1) == 0x90);
+}
+
+void refresh_compare_interrupt()
+{
+    // CMIE requests the refresh timer's interrupt at IPRE's bits 7-4, vector 113, a module's: accepted three cycles
+    // after the match at cycle 80. Without CMIE nothing is requested.
+    const Program p = entry_program({113});
+    for (const uint16_t cmie : {uint16_t(0x40), uint16_t(0)})
+    {
+        Board b(p, &clocked);
+        unmask(b);
+        b.write(0x05ffff8c, 2, 0x0070); // IPRE: the refresh timer at 7
+        cdblock_add_stop(b, entry_handler);
+        b.write(rtcor, 2, 0x9609);
+        b.write(rtcsr, 2, 0xa510 | cmie);
+        if (cmie)
+        {
+            CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
+            CHECK(cdblock_clock_cycles(b) == 80 + 3 + 9);
+        }
+        else
+        {
+            CHECK(b.run(300) == CDBLOCK_EXIT_BUDGET);
+        }
+    }
+}
 }
 
 const std::vector<Test> cycle_tests = {
@@ -1004,4 +1132,9 @@ const std::vector<Test> cycle_tests = {
     {"cycles: a cycle-steal transfer goes by unit", dma_cycle_steal_goes_by_unit},
     {"cycles: a single address DMA takes WCR2's states", dma_single_address_uses_wcr2},
     {"cycles: a transfer while the CPU sleeps", dma_while_the_cpu_sleeps},
+    {"cycles: a refresh holds the bus", refresh_holds_the_bus},
+    {"cycles: a refresh halts a burst", refresh_halts_a_burst},
+    {"cycles: a period shorter than a refresh", refresh_faster_than_itself},
+    {"cycles: the refresh timer counts", refresh_timer_counts},
+    {"cycles: the refresh timer's interrupt", refresh_compare_interrupt},
 };

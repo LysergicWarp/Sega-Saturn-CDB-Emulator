@@ -50,6 +50,9 @@ void Sh7034::reset()
     clock = 0;
     bus_free = 0;
     stealing = false;
+    rtc_next = refresh_free = cpu_busy = 0;
+    rtcsr_read = 0;
+    dma_refreshing = false;
     row_open = false;
     row_address = 0;
     itu_mode_logged = 0;
@@ -145,6 +148,10 @@ void Sh7034::exchange(StateIo &io)
     }
     io.u64(clock);
     io.u64(bus_free);
+    io.u64(rtc_next);
+    io.u64(refresh_free);
+    io.u8(rtcsr_read);
+    io.flag(dma_refreshing);
     io.flag(row_open);
     io.u32(row_address);
     io.u8(itu_mode_logged);
@@ -169,7 +176,15 @@ void Sh7034::exchange(StateIo &io)
         stale_shifts = all_channels;
         timers_seen = clock;
         timers_due = 0;
+        // Each match is taken as the clock reaches it: one at or before the clock would be taken over and over. A
+        // refresh ends within its seven states of the clock, and no DMA holds the bus for seconds: a wait for a
+        // made-up time would walk every match on the way.
+        if (rtc_next && rtc_next <= clock)
+            throw StateError("refresh match no later than the clock");
+        if (refresh_free > clock + 7 || bus_free > clock + (uint64_t(1) << 28))
+            throw StateError("bus held past any refresh or transfer");
         stealing = steal_channel() >= 0;
+        cpu_busy = 0;
     }
 }
 
@@ -280,6 +295,8 @@ uint8_t Sh7034::peek(unsigned o) const
         return sci1.ssr;
     case RDR1:
         return sci1.rdr;
+    case RTCNT + 1:
+        return rtc_count();
     }
     return regs[o];
 }
@@ -312,6 +329,9 @@ uint8_t Sh7034::read8(unsigned o)
     }
     switch (o)
     {
+    case RTCSR + 1:
+        rtcsr_read = regs[o] & rtcsr::CMF;
+        return regs[o];
     case SSR0:
         sci0.read_ones = sci0.ssr & ssr::CLEARED;
         return sci0.ssr;
@@ -365,6 +385,8 @@ uint8_t Sh7034::read8(unsigned o)
     case PCDR + 1:
         return board->pc0_high() ? PC0 : 0;
     }
+    if (o == RTCNT + 1)
+        return rtc_count();
     if (in(o, IPRA, IPRE + 1) || in(o, BARH, BBR + 1) || in(o, BCR, RTCOR + 1) || in(o, PAIOR, PBCR2 + 1))
         return regs[o];
     // Once per access, which reaches this byte by byte.
@@ -581,7 +603,7 @@ bool Sh7034::keyed_write(unsigned o, unsigned size, uint32_t value)
     {
         static const uint8_t key[] = {0x5a, 0xa5, 0x69, 0x96};
         if (size == 2 && !(o & 1) && (value >> 8) == key[(o - RCR) / 2])
-            regs[o + 1] = uint8_t(value);
+            refresh_write(o, uint8_t(value));
         return true;
     }
     // WDT: words, the upper byte H'A5 for TCSR and H'5A for TCNT at TCSR's address, and at RSTCSR's
@@ -702,6 +724,8 @@ template <class Visit> void Sh7034::each_request(Visit visit) const
     source((sci1.ssr & ssr::RDRF) && (sci1.scr & scr::RIE), sci1_level, vectors::RXI1);
     source((sci1.ssr & ssr::TDRE) && (sci1.scr & scr::TIE), sci1_level, vectors::TXI1);
     source((sci1.ssr & ssr::TEND) && (sci1.scr & scr::TEIE), sci1_level, vectors::TEI1);
+    constexpr uint8_t compare = rtcsr::CMF | rtcsr::CMIE;
+    source((regs[RTCSR + 1] & compare) == compare, ipr(IPRE, 1), vectors::CMI);
 }
 
 void Sh7034::note_requests()
@@ -976,7 +1000,7 @@ uint64_t Sh7034::timers_next() const
     for (unsigned channel = 0; channel < 5; ++channel)
         if (const unsigned shift = shifts[channel]; shift != not_counting)
             due = std::min(due, ((clock >> shift) + plain_counts(timer[channel], pwm(channel)) + 1) << shift);
-    return due;
+    return rtc_next ? std::min(due, rtc_next) : due;
 }
 
 void Sh7034::timers_advance(uint64_t end)
@@ -1023,6 +1047,8 @@ void Sh7034::timers_run(uint64_t elapsed)
         if (counts)
             raised |= counted(channel, counts);
     }
+    while (rtc_next && rtc_next <= clock)
+        rtc_match();
     // Before the DMAC's turn, whose unit may change what a channel counts by.
     timers_due = stale_shifts ? 0 : timers_next();
     // Only a flag newly set changes what the DMAC and the interrupt controller see.
@@ -1063,7 +1089,86 @@ uint64_t Sh7034::timer_event() const
             }
         }
     }
+    if (rtc_next && (regs[RTCSR + 1] & rtcsr::CMIE) && (!best || rtc_next - clock < best))
+        best = rtc_next - clock;
     return best ? clock + best : 0;
+}
+
+// BSC refresh (sections 8.2.6 to 8.2.9 and 8.5.6).
+
+unsigned Sh7034::rtc_shift() const
+{
+    // CKS 0 stops the counter; 1 to 7 divide φ by 2, 8, 32, 128, 512, 2048 and 4096. As the ITU's, the divider runs
+    // from reset, an assumption.
+    static constexpr uint8_t cks_shifts[8] = {0, 1, 3, 5, 7, 9, 11, 12};
+    return board->clocked() ? cks_shifts[(regs[RTCSR + 1] & rtcsr::CKS) >> rtcsr::CKS_SHIFT] : 0;
+}
+
+uint8_t Sh7034::rtc_count() const
+{
+    if (!rtc_next)
+        return regs[RTCNT + 1];
+    const unsigned shift = rtc_shift();
+    return uint8_t(regs[RTCOR + 1] + 1 - ((rtc_next >> shift) - (clock >> shift)));
+}
+
+void Sh7034::rtc_schedule(uint8_t count)
+{
+    regs[RTCNT + 1] = count;
+    rtc_next = 0;
+    if (const unsigned shift = rtc_shift())
+    {
+        // A match clears RTCNT at the next count, as the ITU's compare matches do: the manual does not say whether it
+        // clears at the match itself. A count past RTCOR goes through FF to 00 first (p. 159).
+        const unsigned cor = regs[RTCOR + 1], edges = count <= cor ? cor - count + 1 : 256 - count + cor + 1;
+        rtc_next = ((clock >> shift) + edges) << shift;
+    }
+    timers_due = 0;
+}
+
+void Sh7034::refresh_write(unsigned o, uint8_t value)
+{
+    const uint8_t count = rtc_count();
+    if (o == RTCSR)
+    {
+        // CMF clears by a 0 written after it read 1, and a 1 written leaves it (p. 121).
+        uint8_t &csr = regs[RTCSR + 1];
+        const uint8_t cmf = (value & rtcsr::CMF) || !rtcsr_read ? uint8_t(csr & rtcsr::CMF) : 0;
+        csr = uint8_t((value & ~rtcsr::CMF) | cmf);
+        rtcsr_read &= cmf;
+    }
+    else if (o != RTCNT)
+    {
+        regs[o + 1] = value;
+    }
+    rtc_schedule(o == RTCNT ? value : count);
+}
+
+void Sh7034::rtc_match()
+{
+    rtc_next += uint64_t(regs[RTCOR + 1] + 1) << rtc_shift();
+    regs[RTCSR + 1] |= rtcsr::CMF;
+    // A match while the last refresh is still under way is taken as that one, so a period shorter than a refresh
+    // leaves the CPU a bus cycle between them, unconfirmed: the manual does not say what such a period does.
+    if ((regs[RCR + 1] & (rcr::RFSHE | rcr::RMODE)) == rcr::RFSHE && clock > refresh_free)
+    {
+        // CAS-before-RAS: TRp, TRr and TRc, and RLW's waits when WCR1's RW1 is set (p. 159, Figure 8.30).
+        const unsigned states =
+            3u + ((regs[WCR1] & wcr1::RW1) ? unsigned((regs[RCR + 1] & rcr::RLW) >> rcr::RLW_SHIFT) + 1u : 0u);
+        // It halts a burst under way (p. 171), and otherwise follows the CPU's cycle under way.
+        if (bus_free > clock && dma_refreshing)
+        {
+            bus_free += states;
+            refresh_free = clock + states;
+        }
+        else
+        {
+            refresh_free = std::max(clock, cpu_busy) + states;
+        }
+        // RAS rises even in RAS down mode (p. 157).
+        row_open = false;
+    }
+    changed();
 }
 
 // DMAC.

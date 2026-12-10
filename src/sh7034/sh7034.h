@@ -1,7 +1,8 @@
 #pragma once
 // The SH7034's on-chip supporting modules in the 512-byte register space at 0x05fffe00: the
 // interrupt controller, the DMA controller, the timer pulse unit (ITU), serial channels 0 and 1 and
-// the ports, with the bus state controller, watchdog and other modules kept as registers only.
+// the ports and the bus state controller's refresh, with its other registers, the watchdog and other modules kept as
+// registers only.
 // References are to the SH7032/SH7034 Hardware Manual, REJ09B0272-0700.
 //
 // Without the board's clock, counters change only when the board or the CPU writes them, input
@@ -128,10 +129,27 @@ class Sh7034
     bool dreq(unsigned channel, uint16_t &word);
     // With the clock the DMAC's bus cycles hold the bus, each from the end of the one before, and
     // the CPU's next bus cycle waits until bus_free (sections 9.3.4 and 9.3.5). A burst's units, a
-    // request's and a DREQ's hold it as they move.
-    void hold_bus(unsigned states)
+    // request's and a DREQ's hold it as they move. refreshing: a cycle that a refresh holds off.
+    void hold_bus(unsigned states, bool refreshing)
     {
-        bus_free = std::max(bus_free, clock) + states;
+        bus_free = std::max({bus_free, clock, refreshing ? refresh_free : uint64_t(0)}) + states;
+        dma_refreshing = refreshing;
+    }
+    // Refresh (section 8.5.6). With the clock RTCNT counts the clock CKS selects, and each match with RTCOR sets CMF
+    // and, with RFSHE set and RMODE clear, takes a CAS-before-RAS cycle, which the DRAM's cycles and the writes to
+    // other external space wait for until refresh_free_at (Table 8.11). occupy: a CPU cycle of those from now, which
+    // a refresh requested during it follows.
+    uint64_t refresh_free_at() const
+    {
+        return refresh_free;
+    }
+    void occupy(unsigned states)
+    {
+        cpu_busy = clock + states;
+    }
+    bool dram_enabled() const
+    {
+        return regs[onchip::BCR] & onchip::bcr::DRAME;
     }
     uint64_t bus_free_at() const
     {
@@ -303,9 +321,9 @@ class Sh7034
     static constexpr uint8_t event_interrupts = onchip::scr::TIE | onchip::scr::RIE | onchip::scr::TEIE;
     bool irq_line[8]{}, irq_latched[8]{};
     // The interrupt sources in Table 5.3's order: the user break, IRQ6 and IRQ7, the four DMA
-    // channels, three for each ITU channel and four for each SCI. A source's bit in requesting is
-    // set while it requests, and requested_at then holds the cycle its request began.
-    static constexpr unsigned request_sources = 30;
+    // channels, three for each ITU channel, four for each SCI and the refresh timer's compare match. A source's
+    // bit in requesting is set while it requests, and requested_at then holds the cycle its request began.
+    static constexpr unsigned request_sources = 31;
     uint32_t requesting = 0;
     std::array<uint64_t, request_sources> requested_at{};
     // Calls visit(index, requested, level, vector, irq) for each source in that order.
@@ -319,6 +337,12 @@ class Sh7034
     // The cycle the DMAC's last bus cycle ends at, and whether a cycle-steal channel has a unit left.
     uint64_t bus_free = 0;
     bool stealing = false;
+    // The cycle of RTCNT's next match while CKS selects a clock, else 0; the cycle through which the last refresh
+    // holds the DRAM and the writes to external space; the cycle the CPU's cycle under way ends at, which at an
+    // instruction's end is past; CMF as RTCSR was last read; whether the DMAC's last cycle was one a refresh holds off.
+    uint64_t rtc_next = 0, refresh_free = 0, cpu_busy = 0;
+    uint8_t rtcsr_read = 0;
+    bool dma_refreshing = false;
     // The DRAM's open row: the address of the last CPU access to it, while RAS has stayed low.
     bool row_open = false;
     uint32_t row_address = 0;
@@ -377,6 +401,13 @@ class Sh7034
     unsigned ipr(unsigned offset, unsigned nibble) const;
     bool dma_enabled(unsigned n) const;
     void dma_unit(unsigned n, unsigned rs, uint16_t *device);
+    // The shift of φ that RTCNT counts, 0 while it stands.
+    unsigned rtc_shift() const;
+    uint8_t rtc_count() const;
+    // RTCNT at count from now: its next match with RTCOR.
+    void rtc_schedule(uint8_t count);
+    void rtc_match();
+    void refresh_write(unsigned offset, uint8_t value);
     void dma_service();
     // The channel whose cycle-steal unit is next, in priority order below before, or -1.
     int steal_channel(unsigned before = 4) const;

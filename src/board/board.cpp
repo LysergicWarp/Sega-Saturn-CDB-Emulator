@@ -148,6 +148,24 @@ unsigned bus_states(Sh7034 &bsc, const Target &t, uint32_t address, unsigned siz
     }
 }
 
+// Whether a bus cycle and a refresh wait for each other (Table 8.11): the DRAM's cycles and the writes to any other
+// external space do; the reads of the other external spaces and the on-chip memories and modules go in parallel.
+bool holds_refresh(const Target &t, bool write, bool dram)
+{
+    switch (t.device)
+    {
+    case Target::Buffer:
+    case Target::Probe:
+        return write || dram;
+    case Target::Interface:
+    case Target::Card:
+    case Target::CardRom:
+        return write;
+    default:
+        return false;
+    }
+}
+
 // The entry of an interrupt or an address error takes five states, a fetch from the code it leaves
 // and its three accesses: nine with the code, the stack and the vector table in on-chip memory,
 // one more than TRAPA there (Hardware Manual Table 5.5, Programming Manual Figures 7.93 and 7.95).
@@ -446,9 +464,26 @@ void Board::pass_access(uint32_t address, unsigned size, bool write)
 {
     if (!entering)
         pipeline_.access();
+    cpu_cycle(address, size, write);
+}
+
+void Board::cpu_cycle(uint32_t address, unsigned size, bool write, unsigned at_least)
+{
     const Target t = decode(address, size);
-    wait_bus();
-    advance(bus_states(sh7034_, t, address, size, write));
+    const bool refreshing = holds_refresh(t, write, sh7034_.dram_enabled());
+    // The wait may bring a DREQ's units or a refresh, which hold the bus on.
+    for (;;)
+    {
+        const uint64_t until = std::max(sh7034_.bus_free_at(), refreshing ? sh7034_.refresh_free_at() : uint64_t(0));
+        if (sh7034_.cycles() >= until)
+            break;
+        advance(until - sh7034_.cycles());
+    }
+    // The states after the wait: a refresh in it has closed the DRAM's row.
+    const unsigned states = std::max(at_least, bus_states(sh7034_, t, address, size, write));
+    if (refreshing)
+        sh7034_.occupy(states);
+    advance(states);
 }
 
 void Board::wait_bus()
@@ -463,12 +498,13 @@ void Board::dma_cycle(uint32_t address, unsigned size, bool write, bool single)
     if (!options.clock)
         return;
     const Target t = decode(address, size);
+    const bool refreshing = holds_refresh(t, write, sh7034_.dram_enabled());
     // A single address cycle differs only in area 1: areas 0, 2 and 6 take one state and the long
     // wait either way (Tables 8.5 and 8.6).
     if (single && (t.device == Target::Buffer || t.device == Target::Probe))
-        sh7034_.hold_bus(sh7034_.area1_states(address & 0x0fffffff, write, true));
+        sh7034_.hold_bus(sh7034_.area1_states(address & 0x0fffffff, write, true), refreshing);
     else
-        sh7034_.hold_bus(bus_states(sh7034_, t, address, size, write));
+        sh7034_.hold_bus(bus_states(sh7034_, t, address, size, write), refreshing);
 }
 
 // A misaligned CPU access goes ahead at the address with its low bits cleared, and the address
@@ -788,8 +824,7 @@ void Board::start_timing(uint32_t pc, uint16_t opcode, bool slot)
     timed_pc = pc;
     if (bus)
     {
-        wait_bus();
-        advance(bus_states(sh7034_, t, pc, 2, false));
+        cpu_cycle(pc, 2, false);
         after_cpu_cycle();
     }
 }
@@ -808,8 +843,7 @@ void Board::completed(bool branched)
             pipeline_.overrun(bus);
             if (bus)
             {
-                wait_bus();
-                advance(bus_states(sh7034_, t, pc, 2, false));
+                cpu_cycle(pc, 2, false);
                 after_cpu_cycle();
             }
         }
@@ -888,8 +922,7 @@ void Board::entry_started(bool illegal, uint32_t pc, bool woke)
         return;
     }
     // The fetch from the code the entry leaves, a bus cycle whatever was fetched before it.
-    wait_bus();
-    advance(std::max(1u, bus_states(sh7034_, decode(pc, 2), pc, 2, false)));
+    cpu_cycle(pc, 2, false, 1);
     after_cpu_cycle();
     timing = entering = true;
 }
