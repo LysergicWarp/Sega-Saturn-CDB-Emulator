@@ -1,0 +1,117 @@
+# Runs make firmware-test on a self-hosted runner that holds the dumps, and posts its result as the
+# firmware-test status on the head it ran for. A maintainer starts it for a pull request, which it
+# tests merged with main, or for main. GitHub reads it from main, so a pull request cannot change
+# what it runs.
+#
+# The runner holds every dump in /dumps, laid out as dumps/README.md lists them. The pull request's
+# build and tests run as tester, a user that cannot read the runner's files or processes, so they
+# cannot reach the job's token.
+
+name: firmware
+
+run-name: firmware-test ${{ inputs.pr && format('#{0}', inputs.pr) || 'main' }} on ${{ inputs.runner }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: The pull request's number, empty for main
+        required: false
+        type: string
+      sha:
+        description: The head the run is for, the pull request's or main's
+        required: true
+        type: string
+      runner:
+        description: The label of the runner to run on
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  statuses: write
+
+jobs:
+  firmware-test:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      PR: ${{ inputs.pr }}
+      SHA: ${{ inputs.sha }}
+      RESULTS: /tmp/firmware-tests
+      RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+    steps:
+      - name: Inputs
+        id: validate
+        run: '[[ $PR =~ ^[0-9]*$ && $SHA =~ ^[0-9a-f]{40}$ ]]'
+
+      - name: Pending
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          printf '{"state": "pending", "context": "firmware-test", "description": "Running", "target_url": "%s"}' "$RUN_URL" |
+            curl -fsS -o /dev/null --json @- -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/statuses/$SHA"
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.pr && format('refs/pull/{0}/merge', inputs.pr) || inputs.sha }}
+          fetch-depth: 2
+          persist-credentials: false
+
+      # GitHub moves refs/pull/N/merge to the latest merge of the head with main. Its second parent
+      # is the head it merged.
+      - name: Head
+        run: |
+          if [[ $PR ]]; then
+            merged=$(git rev-parse HEAD^2)
+            if [[ $merged != "$SHA" ]]; then
+              echo "::error::The merge with main is of $merged, not $SHA: the pull request moved, or GitHub has not merged its latest head yet."
+              exit 1
+            fi
+            echo "BASE=$(git rev-parse HEAD^1)" >> "$GITHUB_ENV"
+          else
+            [[ $(git rev-parse HEAD) == "$SHA" ]]
+            echo "BASE=$SHA" >> "$GITHUB_ENV"
+          fi
+
+      # Every dump main's dumps/README.md lists, by its SHA-1.
+      - name: Dumps
+        run: |
+          git show "$BASE:dumps/README.md" | sed -nE 's/^\| `([^`]+)` \|.*`([0-9a-f]{40})` \|$/\2  \1/p' > "$RUNNER_TEMP/dumps.sha1"
+          (cd /dumps && sha1sum --check --strict "$RUNNER_TEMP/dumps.sha1")
+          echo "REVISIONS=$(grep -vc ' mpeg-card/' "$RUNNER_TEMP/dumps.sha1")" >> "$GITHUB_ENV"
+          echo "CARDS=$(grep -c ' mpeg-card/' "$RUNNER_TEMP/dumps.sha1")" >> "$GITHUB_ENV"
+
+      - name: Firmware tests
+        run: |
+          sudo -u tester mkdir /home/tester/src
+          git archive HEAD | sudo -u tester tar -x -C /home/tester/src
+          sudo -u tester -H make -C /home/tester/src -j"$(nproc)" firmware-test DUMPS=/dumps RESULTS="$RESULTS"
+
+      # Every dump is there, so a part skipped is a part that did not run.
+      - name: Skips
+        run: |
+          python3 - "$RESULTS" <<'EOF'
+          import json, pathlib, sys
+          skipped = [f"{path.name}: {what}" for path in sorted(pathlib.Path(sys.argv[1]).glob("results-*.json"))
+                     for what in json.loads(path.read_text())["skipped"]]
+          print("\n".join(skipped) or "Nothing skipped.")
+          sys.exit(1 if skipped else 0)
+          EOF
+
+      - name: Status
+        if: ${{ always() && steps.validate.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_STATUS: ${{ job.status }}
+        run: |
+          case $JOB_STATUS in
+            success) state=success description="Passed on $REVISIONS CD-block revisions and $CARDS cards" ;;
+            cancelled) state=error description=Cancelled ;;
+            *) state=failure description=Failed ;;
+          esac
+          printf '{"state": "%s", "context": "firmware-test", "description": "%s", "target_url": "%s"}' "$state" "$description" "$RUN_URL" |
+            curl -fsS -o /dev/null --json @- -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/statuses/$SHA"
