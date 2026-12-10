@@ -11,8 +11,8 @@ reviewed either.
 
 ## The bar
 
-1. The whole test suite ran on the change, and its output is in the pull request
-   ([tests](#tests)).
+1. The pull request's checks pass, and the firmware tests ran on the change with their summary in
+   the pull request ([tests](#tests)).
 2. A pull request for an issue labelled `needs hardware` brings the measurements and how they were
    taken ([hardware](#hardware)).
 3. It meets the issue's acceptance list, item by item ([issues](#issues)).
@@ -32,17 +32,21 @@ change and answers the review. [AGENTS.md](AGENTS.md) tells such a tool when to 
 
 ## Tests
 
-All of these run on the change, and the pull request carries the summary of each run:
+A pull request's checks run on GitHub on each push, in the `Dockerfile`'s image, and pass before
+review. A first pull request's checks run once a maintainer approves them.
 
 - `make test`, under the sanitizers.
-- `make firmware-test`, with the CDB105 dump in `dumps/` ([dumps/README.md](dumps/README.md)). The
-  dumps are not in the repository and never go into it. CDB105 is required: disc authentication
-  runs on it alone, and so do most of the package's cases. Each other revision adds its own
-  decoder and package cases. The pull request names the revisions that ran, and a test that
-  skipped is not a test that passed. A change to the MPEG card's side needs a card ROM as well.
 - `make format` changes nothing (clang-format 23).
 - clang-tidy reports nothing, with the command in the README's
   [Building](README.md#building).
+- The image's build of `libcdblock.so` and `cdblock.dll`.
+
+`make firmware-test` needs the dumps, so it runs on your machine, with the CDB105 dump in `dumps/`
+([dumps/README.md](dumps/README.md)). The dumps are not in the repository and never go into it.
+CDB105 is required: disc authentication runs on it alone, and so do most of the package's cases.
+Each other revision adds its own decoder and package cases. The pull request carries the run's
+summary and names the revisions that ran, and a test that skipped is not a test that passed. A
+change to the MPEG card's side needs a card ROM as well.
 
 The `Dockerfile`'s image has the compiler, the sanitizers, clang-format, clang-tidy, Python and the
 `sh-elf` binutils, so the dumps are all a run needs beyond it:

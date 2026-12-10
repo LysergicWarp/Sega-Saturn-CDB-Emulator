@@ -58,5 +58,6 @@ user which, and what is missing.
   run, with the reason.
 - Name the dump revisions the firmware tests ran on. Do not claim a revision whose dump was not
   there.
-- The pull request lists each acceptance item with the test that covers it, the summary of each
-  run, and what the change leaves unconfirmed.
+- The pull request lists each acceptance item with the test that covers it, the firmware tests'
+  summary, and what the change leaves unconfirmed. The other checks run on the pull request, and
+  their output stays out of it.

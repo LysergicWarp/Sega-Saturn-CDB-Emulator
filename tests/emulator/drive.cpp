@@ -972,12 +972,12 @@ void disc_drive_subcode()
     const size_t sent = peer.frames.size();
     peer.link_frame();
     peer.link_frame();
-    CHECK(sent == 5 * 98 + 13 * strobe * 98 / single_speed + 1 && peer.frames.size() == sent);
+    CHECK(sent == size_t(5) * 98 + 13 * strobe * 98 / single_speed + 1 && peer.frames.size() == sent);
     // A sector without subcode sends zeros, a missing sector its subcode all the same.
     CHECK(block_sent(peer.frames, 0, single_speed, nullptr) && block_sent(peer.frames, 98, single_speed, written));
-    CHECK(block_sent(peer.frames, 2 * 98, single_speed, other) &&
-          block_sent(peer.frames, 3 * 98, single_speed, nullptr));
-    CHECK(block_sent(peer.frames, 4 * 98, single_speed, nullptr));
+    CHECK(block_sent(peer.frames, size_t(2) * 98, single_speed, other) &&
+          block_sent(peer.frames, size_t(3) * 98, single_speed, nullptr));
+    CHECK(block_sent(peer.frames, size_t(4) * 98, single_speed, nullptr));
     for (size_t block = 1; block <= 5 && 98 * block < peer.frames.size(); ++block)
         CHECK(peer.frames[98 * block].start &&
               peer.frames[98 * block].cycle == peer.frames[98 * (block - 1)].cycle + single_speed);
@@ -1009,7 +1009,7 @@ void disc_drive_subcode()
     marked[95] = 0x2a;
     CHECK(block_sent(peer.frames, 98, double_speed, marked));
     const size_t part = 13 * strobe * 98 / double_speed + 1;
-    CHECK(peer.frames.size() == 2 * 98 + part);
+    CHECK(peer.frames.size() == size_t(2) * 98 + part);
     // A copy goes on with the block being sent, and asks the same provider for the next report.
     const auto starts = [](const Peer::Frame &frame) { return frame.start; };
     cdblock_board *raw_copy = cdblock_clone(b);
@@ -1030,7 +1030,7 @@ void disc_drive_subcode()
     peer.link_frame();
     size_t cut = peer.frames.size();
     peer.link_frame();
-    CHECK(cut == 3 * 98 + part && peer.frames.size() == cut);
+    CHECK(cut == size_t(3) * 98 + part && peer.frames.size() == cut);
     peer.link_frame();
     CHECK(peer.frames.size() == cut + part && peer.frames[cut].start && peer.frames[cut].word == uint8_t(1001));
     // A seek that arrives paused ends it the same way, for good.
@@ -1039,7 +1039,7 @@ void disc_drive_subcode()
     cut = peer.frames.size();
     peer.link_frame();
     peer.link_frame();
-    CHECK(cut == 4 * 98 + 2 * part && peer.frames.size() == cut);
+    CHECK(cut == size_t(4) * 98 + 2 * part && peer.frames.size() == cut);
     // The board's reset ends the block, in a read here. The clock starts again, and nothing is sent
     // once it passes the cycle that block would have ended at. The provider and the disc's subcode
     // stay.
