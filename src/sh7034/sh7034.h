@@ -100,6 +100,10 @@ class Sh7034
     // state comes from WAIT: the board ties pin 56 high, and the firmware sets it to PA3.
     // An on-chip module's register (Table 8.4).
     static constexpr unsigned module_states = 3;
+    // The longest the DMAC holds the bus ahead of the clock: every channel's whole count in burst
+    // mode, 65536 units, each two bus cycles of a longword to an 8-bit module, the longest a unit
+    // takes. A state past it would have the CPU wait for ever.
+    static constexpr uint64_t max_hold = 4ull * 0x10000 * 2 * 4 * module_states;
     // Areas 0 and 2, or area 6: one state and WCR3's long wait of 1 to 4 (section 8.2.4).
     unsigned long_wait_states(bool area6) const
     {
@@ -131,7 +135,14 @@ class Sh7034
     // request's and a DREQ's hold it as they move.
     void hold_bus(unsigned states)
     {
-        bus_free = std::max(bus_free, clock) + states;
+        bus_free = std::max({bus_free, clock, cpu_bus_end}) + states;
+    }
+    // The CPU's bus cycle runs to end: a unit asked for inside it, as a DREQ or a timer's request
+    // at its cycle, takes the bus as the CPU's cycle ends, which the bus arbitration finishes
+    // before it hands the bus over (section 9.3.4).
+    void cpu_bus_until(uint64_t end)
+    {
+        cpu_bus_end = end;
     }
     uint64_t bus_free_at() const
     {
@@ -318,6 +329,8 @@ class Sh7034
     uint64_t clock = 0;
     // The cycle the DMAC's last bus cycle ends at, and whether a cycle-steal channel has a unit left.
     uint64_t bus_free = 0;
+    // The end of the CPU's bus cycle in progress, 0 outside one: a state is never saved inside it.
+    uint64_t cpu_bus_end = 0;
     bool stealing = false;
     // The DRAM's open row: the address of the last CPU access to it, while RAS has stayed low.
     bool row_open = false;

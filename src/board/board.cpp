@@ -447,8 +447,7 @@ void Board::pass_access(uint32_t address, unsigned size, bool write)
     if (!entering)
         pipeline_.access();
     const Target t = decode(address, size);
-    wait_bus();
-    advance(bus_states(sh7034_, t, address, size, write));
+    cpu_cycle(bus_states(sh7034_, t, address, size, write));
 }
 
 void Board::wait_bus()
@@ -788,8 +787,7 @@ void Board::start_timing(uint32_t pc, uint16_t opcode, bool slot)
     timed_pc = pc;
     if (bus)
     {
-        wait_bus();
-        advance(bus_states(sh7034_, t, pc, 2, false));
+        cpu_cycle(bus_states(sh7034_, t, pc, 2, false));
         after_cpu_cycle();
     }
 }
@@ -808,8 +806,7 @@ void Board::completed(bool branched)
             pipeline_.overrun(bus);
             if (bus)
             {
-                wait_bus();
-                advance(bus_states(sh7034_, t, pc, 2, false));
+                cpu_cycle(bus_states(sh7034_, t, pc, 2, false));
                 after_cpu_cycle();
             }
         }
@@ -888,8 +885,7 @@ void Board::entry_started(bool illegal, uint32_t pc, bool woke)
         return;
     }
     // The fetch from the code the entry leaves, a bus cycle whatever was fetched before it.
-    wait_bus();
-    advance(std::max(1u, bus_states(sh7034_, decode(pc, 2), pc, 2, false)));
+    cpu_cycle(std::max(1u, bus_states(sh7034_, decode(pc, 2), pc, 2, false)));
     after_cpu_cycle();
     timing = entering = true;
 }

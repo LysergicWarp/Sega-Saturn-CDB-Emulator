@@ -409,6 +409,14 @@ class Board final : public Sh1Port, public DrivePort
     void advance_events(uint64_t elapsed);
     // The CPU waits here while the DMAC holds the bus: before a bus cycle and before its states without one.
     void wait_bus();
+    // A CPU bus cycle of states, once the bus is free, holding the bus to its end.
+    void cpu_cycle(unsigned states)
+    {
+        wait_bus();
+        sh7034_.cpu_bus_until(sh7034_.cycles() + states);
+        advance(states);
+        sh7034_.cpu_bus_until(0);
+    }
     // The cycle of a sleeping CPU's next cycle-steal unit, 0 for none.
     uint64_t steal_due() const
     {

@@ -48,7 +48,7 @@ void Sh7034::reset()
     // A check that failed inside a transfer leaves the guard set.
     servicing = access_logged = false;
     clock = 0;
-    bus_free = 0;
+    bus_free = cpu_bus_end = 0;
     stealing = false;
     row_open = false;
     row_address = 0;
@@ -145,6 +145,7 @@ void Sh7034::exchange(StateIo &io)
     }
     io.u64(clock);
     io.u64(bus_free);
+    io.require(bus_free <= clock + max_hold, "time the DMAC holds the bus to");
     io.flag(row_open);
     io.u32(row_address);
     io.u8(itu_mode_logged);

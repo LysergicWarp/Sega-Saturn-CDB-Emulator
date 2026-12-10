@@ -890,6 +890,42 @@ void dma_units_as_on_a_console()
             CHECK(dma_cost_of_four(row.chcr, moves[m][0], moves[m][1], row.code_at) == 4 * row.cycles[m]);
 }
 
+// The cycles 10000 instructions of a word load from the buffer DRAM and a BT back to it take,
+// the code in another row, so every access changes row, with ITU0 matching GRA0 every 101 cycles,
+// and the units channel 2 moves within the on-chip RAM on its requests, or none.
+std::pair<uint64_t, unsigned> under_matches(bool armed)
+{
+    Program p;
+    Board b(p, &clocked);
+    firmware_bsc(b);
+    if (armed)
+    {
+        b.write(0x05ffff60, 4, 0x0f000000); // SAR2
+        b.write(0x05ffff64, 4, 0x0f000800); // DAR2
+        b.write(0x05ffff6a, 2, 0);          // TCR2: 65536
+        b.write(0x05ffff6e, 2, 0x5809);     // CHCR2: both incremented, IMIA0, cycle steal, words, DE
+        b.write(0x05ffff48, 2, 0x0001);     // DMAOR: DME
+    }
+    b.write(0x05ffff0a, 2, 100);  // GRA0
+    b.write(0x05ffff04, 1, 0x20); // TCR0: cleared by GRA0's match
+    b.write(0x05ffff06, 1, 0x01); // TIER0: IMIEA, masked by SR
+    b.write(0x05ffff00, 1, 0x01); // TSTR: channel 0
+    place(b, buffer, {load_w, 0x89fd}, other_row);
+    const uint64_t cycles = cycles_of(b, 10'000);
+    return {cycles, unsigned(uint16_t(0 - b.peek(0x05ffff6a, 2)))};
+}
+
+void dma_unit_after_the_cpu_cycle()
+{
+    // A unit a timer's match asks for inside one of the CPU's bus cycles takes the bus as that cycle
+    // ends (section 9.3.4), so the CPU's next access waits all of its states: two each between
+    // on-chip RAM addresses. Every unit costs the code its two, wherever in the code's accesses
+    // its match falls.
+    const auto armed = under_matches(true), still = under_matches(false);
+    CHECK(still.second == 0 && armed.second > 500);
+    CHECK(armed.first - still.first == 2u * armed.second);
+}
+
 void dma_cycle_steal_goes_by_unit()
 {
     // A cycle-steal transfer moves one unit after each of the CPU's bus cycles, and a burst moves them all before the
@@ -1002,6 +1038,7 @@ const std::vector<Test> cycle_tests = {
     {"cycles: a DMA unit's bus cycles hold the bus", dma_units_hold_the_bus},
     {"cycles: DMA units against a console's figures", dma_units_as_on_a_console},
     {"cycles: a cycle-steal transfer goes by unit", dma_cycle_steal_goes_by_unit},
+    {"cycles: a timer's unit after the CPU's bus cycle", dma_unit_after_the_cpu_cycle},
     {"cycles: a single address DMA takes WCR2's states", dma_single_address_uses_wcr2},
     {"cycles: a transfer while the CPU sleeps", dma_while_the_cpu_sleeps},
 };
