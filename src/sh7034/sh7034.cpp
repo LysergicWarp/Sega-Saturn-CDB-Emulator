@@ -48,6 +48,8 @@ void Sh7034::reset()
     // A check that failed inside a transfer leaves the guard set.
     servicing = access_logged = false;
     clock = 0;
+    bus_free = 0;
+    stealing = false;
     row_open = false;
     row_address = 0;
     itu_mode_logged = 0;
@@ -142,6 +144,7 @@ void Sh7034::exchange(StateIo &io)
         io.flag(irq_latched[n]);
     }
     io.u64(clock);
+    io.u64(bus_free);
     io.flag(row_open);
     io.u32(row_address);
     io.u8(itu_mode_logged);
@@ -166,13 +169,16 @@ void Sh7034::exchange(StateIo &io)
         stale_shifts = all_channels;
         timers_seen = clock;
         timers_due = 0;
+        stealing = steal_channel() >= 0;
     }
 }
 
-unsigned Sh7034::area1_states(uint32_t address, bool write)
+unsigned Sh7034::area1_states(uint32_t address, bool write, bool single)
 {
-    // RW1 for reads and WW1 for writes: long pitch, or two states in ordinary memory (section 8.2.2).
-    const bool slow = write ? regs[WCR1 + 1] & wcr1::WW1 : regs[WCR1] & wcr1::RW1;
+    // RW1 for reads and WW1 for writes, DRW1 and DWW1 for a single address DMA's: long pitch, or
+    // two states in ordinary memory (sections 8.2.2 and 8.2.3).
+    const bool slow = single ? regs[write ? WCR2 + 1 : WCR2] & wcr2::AREA1
+                             : write ? regs[WCR1 + 1] & wcr1::WW1 : regs[WCR1] & wcr1::RW1;
     const unsigned column = slow ? 2 : 1;
     if (!(regs[BCR] & bcr::DRAME))
         return column;
@@ -182,7 +188,10 @@ unsigned Sh7034::area1_states(uint32_t address, bool write)
     const bool same = (control & dcr::BE) && row_open && !((row_address ^ address) >> shift);
     row_open = true;
     row_address = address;
-    return same ? column : (control & dcr::TPC ? 2u : 1u) + 1 + column;
+    // At short pitch in burst operation a single address DMA write has a silent cycle each time
+    // (p. 154). Not counted, unconfirmed: a silent cycle of a write after an access in its row.
+    const unsigned silent = single && write && !slow && (control & dcr::BE) ? 1 : 0;
+    return silent + (same ? column : (control & dcr::TPC ? 2u : 1u) + 1 + column);
 }
 
 int Sh7034::timer_at(unsigned offset, unsigned &field)
@@ -1089,17 +1098,22 @@ void Sh7034::dma_unit(unsigned n, unsigned rs, uint16_t *device)
     if (rs == chcr::RS_DREQ_FROM_MEMORY)
     {
         // Single address, from memory to the device with DACK. DM does not apply.
+        board->dma_cycle(source, size, false, true);
         *device = uint16_t(board->dma_read(source, size));
         step(sm, c.sar);
     }
     else if (rs == chcr::RS_DREQ_TO_MEMORY)
     {
         // Single address, from the device with DACK to memory. SM does not apply.
+        board->dma_cycle(destination, size, true, true);
         board->dma_write(destination, size, *device);
         step(dm, c.dar);
     }
     else
     {
+        // Dual address: a read cycle and a write cycle (section 9.3.4).
+        board->dma_cycle(source, size, false, false);
+        board->dma_cycle(destination, size, true, false);
         board->dma_write(destination, size, board->dma_read(source, size));
         step(sm, c.sar);
         step(dm, c.dar);
@@ -1181,8 +1195,13 @@ void Sh7034::dma_service()
             const unsigned rs = request_source(dma[n].chcr);
             if (rs == chcr::RS_AUTO)
             {
+                if (board->clocked() && !(dma[n].chcr & chcr::TM))
+                    continue;
                 dma_unit(n, rs, nullptr);
                 moved = true;
+                // A cycle-steal channel of higher priority takes a unit between a burst's (Figure 9.12).
+                if (const int m = steal_channel(i); m >= 0)
+                    dma_unit(unsigned(m), rs, nullptr);
             }
             else if (dma_source(rs))
             {
@@ -1203,7 +1222,40 @@ void Sh7034::dma_service()
             }
         }
     }
+    stealing = steal_channel() >= 0;
     servicing = false;
+}
+
+int Sh7034::steal_channel(unsigned before) const
+{
+    if (!board->clocked())
+        return -1;
+    static const unsigned fixed[2][4] = {{0, 3, 2, 1}, {1, 3, 2, 0}};
+    const unsigned *order = fixed[(dmaor & onchip::dmaor::PR0) ? 1 : 0];
+    for (unsigned i = 0; i < before; ++i)
+    {
+        const unsigned n = order[i];
+        if (dma_enabled(n) && request_source(dma[n].chcr) == chcr::RS_AUTO && !(dma[n].chcr & chcr::TM))
+            return int(n);
+    }
+    return -1;
+}
+
+void Sh7034::steal()
+{
+    const int n = servicing ? -1 : steal_channel();
+    if (n < 0)
+    {
+        stealing = false;
+        return;
+    }
+    servicing = true;
+    dma_unit(unsigned(n), chcr::RS_AUTO, nullptr);
+    servicing = false;
+    // The unit may have set TE, or written a channel's registers.
+    dma_service();
+    board->requests_changed();
+    changed();
 }
 
 // SCI0, clocked synchronous with the internal clock. Other modes are a strict check.

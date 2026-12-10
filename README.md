@@ -33,7 +33,7 @@ ROM dump the caller supplies.
   eight MPEG cards run on dumps you supply.
 
 It is not cycle accurate. With the clock an instruction takes the cycles of its kind and of the
-memory it uses, but DRAM refresh, DMA transfers and exception entry take none, and the disc
+memory it uses, but DRAM refresh and exception entry take none, and the disc
 drive's timing is a guess. MPEG decoding and disc images are not modeled
 ([what it does not model](#what-it-does-not-model)).
 
@@ -308,8 +308,8 @@ a separate unit on the serial link. Three implementations come with the library:
 
 ## What it does not model
 
-- DRAM refresh and the bus cycles of DMA transfers, which take no cycles
-  ([the clock](#the-clock)). Without the clock, counters change only when the CPU or the caller
+- DRAM refresh, which takes no cycles ([the clock](#the-clock)), and without the clock the bus
+  cycles of DMA transfers. Without the clock, counters change only when the CPU or the caller
   writes them.
 - The pipeline stage by stage. Each instruction is charged its own fetch and data accesses, where
   on the chip a data access shares its slot with the fetch of the third instruction after it
@@ -536,9 +536,29 @@ An interrupt waits for the interrupt controller, and its entry takes its cycles:
   reached the whole of the loop's BF, 6 cycles when it branches: 19 to 24. A vector in the DRAM's
   open row added 3 cycles and one in another row 9. The rules give each of these.
 
+A DMA transfer's bus cycles hold the bus, and the CPU waits for them:
+
+- A unit in dual address mode is a read cycle and a write cycle, each with the states a CPU
+  access of its memory takes (WCR1). A unit in single address mode is one cycle at its memory
+  address, with WCR2's states for the DRAM (DRW1 and DWW1) and a silent cycle more for a write at
+  short pitch in burst operation (Hardware Manual 8.2.3, Tables 8.5 and 8.6). Each DRAM cycle
+  takes the open row's states or a change of row's, and moves the open row.
+- The CPU stands still until the DMAC's last cycle ends, in its bus cycles of any memory and in
+  its states without one (Hardware Manual 9.3.4 and 9.3.5; on a console a loop in on-chip RAM
+  loses every state of a unit). A burst's units, and the units an external request moves, hold the
+  bus one after another as they move. A cycle-steal channel by auto-request moves one unit after
+  each of the CPU's bus cycles (Figure 9.10), and a cycle-steal channel of higher priority one
+  between a burst's (Figure 9.12).
+- While the CPU sleeps a cycle-steal channel's units are events on the clock, one as the last
+  ends, and `cdblock_clock_next` counts them. A write from the caller moves them all at once.
+- A word moved by auto-request from one row of the DRAM to another, beside code in a third row:
+  10 cycles in burst mode, and 13 in cycle steal mode, where the code's fetch after each unit
+  opens its row again. From on-chip RAM to on-chip RAM, 2 a word in either mode. The tests take
+  a console's figures for each move beside a loop in on-chip RAM or in the DRAM, in either mode.
+
 What takes no cycles, and what is unconfirmed:
 
-- DRAM refresh and the bus cycles of DMA transfers, which also leave the open row as they are.
+- DRAM refresh, which also leaves the open row as it is.
 - The 2 to 4% between the rules and the console's figures is not modeled. Refresh is the likely
   part.
 - Unconfirmed: the multiplier's states but for MULS.W back to back, the access times of the MPEG

@@ -7,6 +7,7 @@
 // Without the board's clock, counters change only when the board or the CPU writes them, input
 // captures and compare matches happen when the board raises them, and a DMA channel moves data
 // when its request arrives. With it, each started ITU channel counts its prescaled internal clock.
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -96,8 +97,7 @@ class Sh7034
     }
 
     // BSC (section 8.2): the states of a CPU bus cycle, from the registers as last written. No wait
-    // state comes from WAIT: the board ties pin 56 high, and the firmware sets it to PA3. The DMAC's
-    // cycles take no states and leave the DRAM's row as it is.
+    // state comes from WAIT: the board ties pin 56 high, and the firmware sets it to PA3.
     // An on-chip module's register (Table 8.4).
     static constexpr unsigned module_states = 3;
     // Areas 0 and 2, or area 6: one state and WCR3's long wait of 1 to 4 (section 8.2.4).
@@ -111,7 +111,9 @@ class Sh7034
     // and the row's one (sections 8.2.5 and 8.5). In burst operation an access in the row of the
     // last one is a column cycle alone. As ordinary memory the cycle takes one or two states.
     // Without burst operation and in RAS up mode the precharge is charged each time, unconfirmed.
-    unsigned area1_states(uint32_t address, bool write);
+    // A single address DMA cycle (single) takes WCR2's states in place of WCR1's, and a write at
+    // short pitch in burst operation a silent cycle more (Tables 8.5 and 8.6, p. 154).
+    unsigned area1_states(uint32_t address, bool write, bool single = false);
     // A bus cycle outside area 1. In RAS up mode it closes the DRAM's row, in RAS down mode the
     // row stays open (section 8.5.5).
     void left_area1()
@@ -124,6 +126,30 @@ class Sh7034
     // mode from the device, word is the device's data. To the device, the unit's data is returned
     // in word. False when the channel is not enabled for an external request.
     bool dreq(unsigned channel, uint16_t &word);
+    // With the clock the DMAC's bus cycles hold the bus, each from the end of the one before, and
+    // the CPU's next bus cycle waits until bus_free (sections 9.3.4 and 9.3.5). A burst's units, a
+    // request's and a DREQ's hold it as they move.
+    void hold_bus(unsigned states)
+    {
+        bus_free = std::max(bus_free, clock) + states;
+    }
+    uint64_t bus_free_at() const
+    {
+        return bus_free;
+    }
+    // With the clock a cycle-steal auto request channel's units go one at a time between the
+    // CPU's bus cycles (Figure 9.10): steal moves the next one while steal_pending. A write from
+    // outside the CPU takes them all.
+    bool steal_pending() const
+    {
+        return stealing;
+    }
+    void steal();
+    void drain_steals()
+    {
+        while (stealing)
+            steal();
+    }
     // A word unit at an odd address is a DMA address error (Table 4.5). The unit completes and is
     // counted, then AE stops every channel (section 9.3.6) and the CPU takes vector 10 after its
     // instruction. The unit's cycles go to the address with the low bit cleared, and TE stays clear
@@ -290,6 +316,9 @@ class Sh7034
     // reaches its bytes one by one.
     bool servicing = false, access_logged = false;
     uint64_t clock = 0;
+    // The cycle the DMAC's last bus cycle ends at, and whether a cycle-steal channel has a unit left.
+    uint64_t bus_free = 0;
+    bool stealing = false;
     // The DRAM's open row: the address of the last CPU access to it, while RAS has stayed low.
     bool row_open = false;
     uint32_t row_address = 0;
@@ -349,6 +378,8 @@ class Sh7034
     bool dma_enabled(unsigned n) const;
     void dma_unit(unsigned n, unsigned rs, uint16_t *device);
     void dma_service();
+    // The channel whose cycle-steal unit is next, in priority order below before, or -1.
+    int steal_channel(unsigned before = 4) const;
     bool dma_source(unsigned rs) const;
     void dma_withdraw(unsigned rs);
     void sci0_write_ssr(uint8_t value);
