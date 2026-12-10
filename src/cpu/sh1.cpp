@@ -153,6 +153,7 @@ void Sh1::exchange(StateIo &io)
     // SR has no other bits, and a delay slot follows its branch at an even PC. A slot's boundary
     // takes no address error, so an odd PC there would be fetched from.
     io.require(!(state.sr & ~SH_FLAGS), "SR");
+    io.require(state.mach == mach_bits(state.mach), "MACH");
     io.require(!(state.delay && (state.pc & 1)), "PC in a delay slot");
     // The rest is not state. A run ends at a boundary before its fetch, where the opcode the last
     // boundary fetched has been taken and a check that holding put off is in test_irq again, and

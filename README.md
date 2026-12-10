@@ -326,9 +326,6 @@ a separate unit on the serial link. Three implementations come with the library:
     with it on the chip, and its own states here. On a console a loop in the on-chip RAM lost 35
     cycles to an interrupt whose handler in the buffer DRAM ends in a load and RTE, and 33 to a
     TRAPA with the same handler. The rules give 36 and 34.
-- The SH-1's MACH outside MAC.W with S clear. LDS and LDS.L store all 32 bits where the SH-1 keeps
-  10, sign-extended, and a saturating MAC.W does not set bit 0 on an overflow (Programming Manual
-  6.28 and 6.30).
 - A delayed branch to address 0. Its slot runs and execution falls through.
 - Without device timing or the clock nothing happens unless the caller raises it.
 - ITU external clocks, phase counting, synchronous operation and complementary or

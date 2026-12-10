@@ -185,6 +185,68 @@ void multiply_units()
     CHECK(c.r[3] == 47272u * 56166u);
 }
 
+void mach_width()
+{
+    // The SH-1's MACH holds 10 bits, read with bit 9 in bits 31 to 10 (Hardware Manual 2.1.3,
+    // Programming Manual 6.28 and 6.61). On a console with CDB106, code in the buffer DRAM read
+    // back 0x000001ff and 0xfffffe00 for the first two values (LysergicWarp/Sega-Saturn-CDB-Emulator
+    // issue 19).
+    Program p;
+    p.li(0, 0x123451ff);
+    p.lds_mach(0);
+    p.op(0x010a); // STS MACH,R1
+    p.li(0, 0x12345200);
+    p.lds_mach(0);
+    p.op(0x020a); // STS MACH,R2
+    p.li(4, 0x0f000100);
+    p.op(0x4406); // LDS.L @R4+,MACH: 0xabcdeecb
+    p.op(0x030a); // STS MACH,R3
+    p.li(5, 0x0f000110);
+    p.op(0x4502); // STS.L MACH,@-R5
+    const uint32_t loop = p.loop();
+    p.pool();
+    Board b(p);
+    const uint8_t word[4] = {0xab, 0xcd, 0xee, 0xcb};
+    cdblock_poke(b, 0x0f000100, word, 4);
+    cdblock_add_stop(b, loop);
+    CHECK(b.run() == CDBLOCK_EXIT_STOP);
+    auto c = b.cpu();
+    CHECK(c.r[1] == 0x000001ff && c.r[2] == 0xfffffe00 && c.r[3] == 0xfffffecb);
+    CHECK(c.mach == 0xfffffecb && b.peek(0x0f00010c, 4) == 0xfffffecb);
+    // The caller's MACH is kept as the SH-1 would.
+    c.mach = 0x12345200;
+    CHECK(cdblock_set_cpu(b, &c) == 0 && b.cpu().mach == 0xfffffe00);
+}
+
+void saturating_mac_overflow()
+{
+    // MAC.W with S set saturates in MACL alone, and an overflow sets MACH's bit 0 and leaves its
+    // other bits (Programming Manual 6.30 and 6.31). A sum that stays in range leaves MACH.
+    for (const bool overflow : {true, false})
+    {
+        Program p;
+        p.mov(2, 0);
+        p.ldc_sr(0); // S set, no other bit: the SH-1 has no SETS
+        p.li(0, 0x00000100);
+        p.lds_mach(0);
+        p.li(0, overflow ? 0x7fffffff : 0x7ffffffe);
+        p.lds_macl(0);
+        p.li(4, 0x0f000100);
+        p.li(5, 0x0f000102);
+        p.mac_w(5, 4);
+        p.sts_macl(6);
+        const uint32_t loop = p.loop();
+        p.pool();
+        Board b(p);
+        const uint8_t ones[4] = {0, 1, 0, 1};
+        cdblock_poke(b, 0x0f000100, ones, 4);
+        cdblock_add_stop(b, loop);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP);
+        const auto c = b.cpu();
+        CHECK(c.r[6] == 0x7fffffff && c.mach == (overflow ? 0x101u : 0x100u));
+    }
+}
+
 void pc_relative_in_delay_slots()
 {
     // In a delay slot the PC of a PC-relative operand is the branch destination + 2, not the
@@ -270,6 +332,8 @@ const std::vector<Test> cpu_tests = {
     {"every code", every_code},
     {"trap and return", trap_and_return},
     {"multiply units", multiply_units},
+    {"MACH width", mach_width},
+    {"saturating MAC overflow", saturating_mac_overflow},
     {"PC-relative operands in delay slots", pc_relative_in_delay_slots},
     {"coverage, watches and stops in delay slots", coverage_watches_and_stops_in_slots},
     {"coverage of code in a RAM mirror", coverage_of_ram_code},
