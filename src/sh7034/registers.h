@@ -131,6 +131,11 @@ namespace wcr1
 {
 constexpr uint8_t RW1 = 0x02, WW1 = 0x02;
 }
+namespace wcr2
+{
+// Area 1's bit of the upper byte (DRW1, reads) and of the lower (DWW1, writes).
+constexpr uint8_t AREA1 = 0x02;
+}
 namespace wcr3
 {
 // A02LW and A6LW, two bits each: the long wait of areas 0 and 2 and of area 6, less one state.

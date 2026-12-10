@@ -417,6 +417,8 @@ uint32_t Board::load(uint32_t address, unsigned size, Master master)
     if (master != Master::Caller && sh7034_.break_armed())
         sh7034_.break_on(address, master == Master::Dma, false, false, size);
     const uint32_t value = load_decoded(address, size, master);
+    if (timing && master == Master::Cpu)
+        after_cpu_cycle();
     if (master == Master::Cpu && logbook_.watched(address, size))
         log(LogKind::Read, address, value, {}, size);
     return value;
@@ -434,13 +436,38 @@ void Board::store(uint32_t address, unsigned size, uint32_t value, Master master
     store_decoded(address, size, value, master);
     if (master == Master::Cpu)
         run_.wrote(address, size);
+    if (timing && master == Master::Cpu)
+        after_cpu_cycle();
+    else if (master == Master::Caller)
+        sh7034_.drain_steals();
 }
 
 void Board::pass_access(uint32_t address, unsigned size, bool write)
 {
     if (!entering)
         pipeline_.access();
-    advance(bus_states(sh7034_, decode(address, size), address, size, write));
+    const Target t = decode(address, size);
+    cpu_cycle(bus_states(sh7034_, t, address, size, write));
+}
+
+void Board::wait_bus()
+{
+    // The wait may bring a DREQ's units, which hold the bus on.
+    while (sh7034_.cycles() < sh7034_.bus_free_at())
+        advance(sh7034_.bus_free_at() - sh7034_.cycles());
+}
+
+void Board::dma_cycle(uint32_t address, unsigned size, bool write, bool single)
+{
+    if (!options.clock)
+        return;
+    const Target t = decode(address, size);
+    // A single address cycle differs only in area 1: areas 0, 2 and 6 take one state and the long
+    // wait either way (Tables 8.5 and 8.6).
+    if (single && (t.device == Target::Buffer || t.device == Target::Probe))
+        sh7034_.hold_bus(sh7034_.area1_states(address & 0x0fffffff, write, true));
+    else
+        sh7034_.hold_bus(bus_states(sh7034_, t, address, size, write));
 }
 
 // A misaligned CPU access goes ahead at the address with its low bits cleared, and the address
@@ -706,6 +733,13 @@ Exit Board::run(uint64_t budget, bool skip_first_stop, bool in_cycles)
 
 bool Board::boundary(uint32_t pc)
 {
+    // A sleeping CPU leaves the bus to a cycle-steal channel, whose units are events from here.
+    if (cpu.sleeping() && sh7034_.steal_pending())
+    {
+        if (sh7034_.bus_free_at() <= sh7034_.cycles())
+            sh7034_.steal();
+        events_moved();
+    }
     if (const auto exit = run_.boundary(pc, cpu.sleeping(), sh7034_.cycles()))
     {
         exit_reason = *exit;
@@ -752,7 +786,10 @@ void Board::start_timing(uint32_t pc, uint16_t opcode, bool slot)
     in_slot = slot;
     timed_pc = pc;
     if (bus)
-        advance(bus_states(sh7034_, t, pc, 2, false));
+    {
+        cpu_cycle(bus_states(sh7034_, t, pc, 2, false));
+        after_cpu_cycle();
+    }
 }
 
 void Board::completed(bool branched)
@@ -768,8 +805,14 @@ void Board::completed(bool branched)
             const bool bus = pipeline_.bus_fetch(pc, wide_fetch(t));
             pipeline_.overrun(bus);
             if (bus)
-                advance(bus_states(sh7034_, t, pc, 2, false));
+            {
+                cpu_cycle(bus_states(sh7034_, t, pc, 2, false));
+                after_cpu_cycle();
+            }
         }
+    // The CPU stands still while the DMAC holds the bus, in its states without a bus cycle as well: on a console a
+    // loop in on-chip RAM loses every state of a cycle-steal unit.
+    wait_bus();
     if (const uint64_t rest = pipeline_.finish(sh7034_.cycles(), branched, in_slot))
         advance(rest);
 }
@@ -842,7 +885,8 @@ void Board::entry_started(bool illegal, uint32_t pc, bool woke)
         return;
     }
     // The fetch from the code the entry leaves, a bus cycle whatever was fetched before it.
-    advance(std::max(1u, bus_states(sh7034_, decode(pc, 2), pc, 2, false)));
+    cpu_cycle(std::max(1u, bus_states(sh7034_, decode(pc, 2), pc, 2, false)));
+    after_cpu_cycle();
     timing = entering = true;
 }
 
@@ -890,7 +934,8 @@ void Board::advance_events(uint64_t elapsed)
             Sci0,
             Sci1,
             Line,
-            Drive
+            Drive,
+            Steal
         } which = Next::None;
         uint64_t next = 0;
         auto consider = [&](uint64_t due, Next kind) {
@@ -904,6 +949,7 @@ void Board::advance_events(uint64_t elapsed)
         consider(sh7034_.sci1_due(), Next::Sci1);
         consider(serial_.due(), Next::Line);
         consider(drive_due, Next::Drive);
+        consider(steal_due(), Next::Steal);
         if (!next || next > end)
         {
             // Kept before the cycles pass, as a DMA unit the timers request may move an event.
@@ -923,6 +969,10 @@ void Board::advance_events(uint64_t elapsed)
         else if (which == Next::Line)
         {
             serial_.act();
+        }
+        else if (which == Next::Steal)
+        {
+            sh7034_.steal();
         }
         else
         {
@@ -945,7 +995,7 @@ uint64_t Board::next_event() const
     uint64_t deciding = 0;
     sh7034_.interrupt_request(vector, (cpu.state.sr & Sh1::SH_I) >> 4, deciding);
     for (const uint64_t due : {sh7034_.timer_event(), drive_due, link_timed() ? sh7034_.sci0_event() : 0,
-                               sh7034_.sci1_event(), serial_.event(), deciding})
+                               sh7034_.sci1_event(), serial_.event(), deciding, steal_due()})
         if (due && (!best || due - sh7034_.cycles() < best))
             best = due - sh7034_.cycles();
     return best;

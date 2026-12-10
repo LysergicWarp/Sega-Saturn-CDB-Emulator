@@ -1539,13 +1539,16 @@ void values()
         refuses(b, state, taken, 1, "count of sector bytes taken");
         refuses(b, state, write_at, 6, "FIFO position");
         refuses(b, state, read_at, 6, "FIFO position");
-        // The interface's fields before those take 66 bytes and the on-chip modules' 982, which end
-        // with the clock, the open row's 5 bytes, a byte of modes logged, the sources that request
+        // The interface's fields before those take 66 bytes and the on-chip modules' 990, which end
+        // with the clock, the bus's hold, the open row's 5 bytes, a byte of modes logged, the sources that request
         // an interrupt and the cycle each of the 30 began to. No source is past the 30th, and a
         // request began no later than the clock, here at 0.
-        const size_t modules = read_at - 66 - 982, requesting = modules + 982 - 30 * 8 - 4;
+        const size_t modules = read_at - 66 - 990, requesting = modules + 990 - 30 * 8 - 4;
         refuses(b, state, requesting + 3, 0x40, "interrupt requests");
         refuses(b, state, requesting + 4, 1, "time of an interrupt request");
+        // Before the modes byte and the open row's 5 the bus's hold: none can lie 268 million
+        // cycles past the clock, so the CPU would wait for ever.
+        refuses(b, state, requesting - 1 - 5 - 8 + 3, 0x10, "time the DMAC holds the bus to");
         // Before the modules the pipeline's 13: the fetched pair's address, which is the second
         // half of a longword, the multiplier's cycle and the register just loaded, at most 17.
         const size_t pipeline = modules - 13;
