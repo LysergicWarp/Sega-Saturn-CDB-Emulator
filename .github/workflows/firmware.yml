@@ -15,7 +15,7 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: The pull request's number, empty for main
+        description: The pull request's number, empty to test sha alone (main's head)
         required: false
         type: string
       sha:
@@ -53,7 +53,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           printf '{"state": "pending", "context": "firmware-test", "description": "Running", "target_url": "%s"}' "$RUN_URL" |
-            curl -fsS -o /dev/null --json @- -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/statuses/$SHA"
+            curl -fsS -o /dev/null --json @- -H @<(printf 'Authorization: Bearer %s' "$GH_TOKEN") "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/statuses/$SHA"
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -91,15 +91,24 @@ jobs:
           git archive HEAD | sudo -u tester tar -x -C /home/tester/src
           sudo -u tester -H make -C /home/tester/src -j"$(nproc)" firmware-test DUMPS=/dumps RESULTS="$RESULTS"
 
-      # Every dump is there, so a part skipped is a part that did not run.
+      # Nothing the tests started outlives them, as the status step after runs with the token.
+      - name: End the tests' processes
+        if: ${{ always() }}
+        run: |
+          sudo -u tester pkill -KILL -u tester || [[ $? == 1 ]]
+          sleep 1
+          ! pgrep -u tester
+
+      # Every dump is there, so a part skipped is a part that did not run. -I keeps the checkout off
+      # sys.path, so none of the pull request's code runs as runner.
       - name: Skips
         run: |
-          python3 - "$RESULTS" <<'EOF'
+          python3 -I - "$RESULTS" <<'EOF'
           import json, pathlib, sys
-          skipped = [f"{path.name}: {what}" for path in sorted(pathlib.Path(sys.argv[1]).glob("results-*.json"))
-                     for what in json.loads(path.read_text())["skipped"]]
-          print("\n".join(skipped) or "Nothing skipped.")
-          sys.exit(1 if skipped else 0)
+          results = sorted(pathlib.Path(sys.argv[1]).glob("results-*.json"))
+          skipped = [f"{path.name}: {what}" for path in results for what in json.loads(path.read_text())["skipped"]]
+          print("\n".join(skipped) or ("Nothing skipped." if results else f"No results in {sys.argv[1]}."))
+          sys.exit(1 if skipped or not results else 0)
           EOF
 
       - name: Status
@@ -113,5 +122,6 @@ jobs:
             cancelled) state=error description=Cancelled ;;
             *) state=failure description=Failed ;;
           esac
+          # The header comes from a file, as a command line is readable by every user.
           printf '{"state": "%s", "context": "firmware-test", "description": "%s", "target_url": "%s"}' "$state" "$description" "$RUN_URL" |
-            curl -fsS -o /dev/null --json @- -H "Authorization: Bearer $GH_TOKEN" "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/statuses/$SHA"
+            curl -fsS -o /dev/null --json @- -H @<(printf 'Authorization: Bearer %s' "$GH_TOKEN") "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/statuses/$SHA"
