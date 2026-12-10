@@ -775,6 +775,337 @@ void trace_shows_the_cycle()
     CHECK(rows[3] == "3\t00000400\taffe\t000000f0\t0f001000\t00000000\t3");
 }
 
+
+// The DMAC's registers of channel 0 and its operation register.
+constexpr uint32_t sar0 = 0x05ffff40, dar0 = 0x05ffff44, tcr0 = 0x05ffff4a, chcr0 = 0x05ffff4e, dmaor = 0x05ffff48;
+// CHCR0 for an auto-request transfer of words, both addresses stepping, in cycle-steal mode, and in burst mode.
+constexpr uint16_t auto_steal = 0x5c09, auto_burst = 0x5c19;
+constexpr unsigned dma_code = 1200; // instructions after the write that starts the transfer
+
+// The clock after DMAOR is written value and dma_code instructions run from the buffer DRAM, with channel 0 set to
+// move words from source to destination. Written 0 it moves nothing.
+uint64_t dma_clock(uint16_t chcr, uint32_t source, uint32_t destination, uint16_t words, uint16_t value)
+{
+    Program p;
+    Board b(p, &clocked);
+    firmware_bsc(b);
+    for (unsigned i = 0; i < words; ++i)
+    {
+        const uint8_t bytes[2] = {uint8_t(i >> 8), uint8_t(i)};
+        cdblock_poke(b, source + 2 * i, bytes, 2);
+    }
+    b.write(sar0, 4, source);
+    b.write(dar0, 4, destination);
+    b.write(tcr0, 2, words);
+    b.write(chcr0, 2, chcr);
+    std::vector<uint16_t> code(dma_code + 1, nop);
+    code[0] = store_w;
+    place(b, buffer, code, dmaor);
+    cdblock_cpu cpu = b.cpu();
+    cpu.r[2] = value;
+    cdblock_set_cpu(b, &cpu);
+    const uint64_t clock = cycles_of(b, dma_code + 1);
+    if (value)
+    {
+        CHECK(b.peek(tcr0, 2) == 0 && (b.peek(chcr0 + 1, 1) & 2));
+        CHECK(b.peek(destination, 2) == 0 && b.peek(destination + 2 * (words - 1u), 2) == words - 1u);
+    }
+    return clock;
+}
+
+void dma_units_hold_the_bus()
+{
+    // On-chip RAM to on-chip RAM: a read cycle and a write cycle of one state each (Table 8.12), and the CPU waits
+    // for them, in burst mode all at once and in cycle-steal mode one unit after each of its bus cycles. The same
+    // code with DMAOR written 0 moves nothing, and a transfer of one word is the control of the count.
+    constexpr uint32_t from = 0x0f000000, to = 0x0f000800;
+    for (const uint16_t chcr : {auto_steal, auto_burst})
+        for (const uint16_t words : {uint16_t(1), uint16_t(16), uint16_t(1024)})
+            CHECK(dma_clock(chcr, from, to, words, 1) - dma_clock(chcr, from, to, words, 0) == 2u * words);
+    // Buffer DRAM to buffer DRAM in other rows, with the code in a third: each of the unit's two cycles opens its row,
+    // five states each. In burst mode the code's row opens once more after the last (three states). In cycle-steal
+    // mode it opens again after each unit, but where the code goes into another row anyway, every 256 instructions.
+    constexpr uint32_t source = 0x09002000, destination = 0x09004000;
+    for (const uint16_t words : {uint16_t(1), uint16_t(16), uint16_t(1024)})
+    {
+        CHECK(dma_clock(auto_burst, source, destination, words, 1) -
+                  dma_clock(auto_burst, source, destination, words, 0) ==
+              10u * words + 3);
+        CHECK(dma_clock(auto_steal, source, destination, words, 1) -
+                  dma_clock(auto_steal, source, destination, words, 0) ==
+              13u * words - 3u * (words / 256u));
+    }
+}
+
+// The cycles that 8 words of an auto-request transfer add over 4, with code_at running NOPs: what each word costs
+// the code, as a console's figures for a loop beside the units were taken.
+uint64_t dma_cost_of_four(uint16_t chcr, uint32_t source, uint32_t destination, uint32_t code_at)
+{
+    uint64_t clocks[2];
+    const uint16_t words[2] = {4, 8};
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        Program p;
+        Board b(p, &clocked);
+        firmware_bsc(b);
+        b.write(sar0, 4, source);
+        b.write(dar0, 4, destination);
+        b.write(tcr0, 2, words[i]);
+        b.write(chcr0, 2, chcr);
+        std::vector<uint16_t> code(201, nop);
+        code[0] = store_w;
+        place(b, code_at, code, dmaor);
+        cdblock_cpu cpu = b.cpu();
+        cpu.r[2] = 1;
+        cdblock_set_cpu(b, &cpu);
+        clocks[i] = cycles_of(b, code.size());
+        CHECK(b.peek(tcr0, 2) == 0);
+    }
+    return clocks[1] - clocks[0];
+}
+
+void dma_units_as_on_a_console()
+{
+    // A console's cycles a word, words in dual address mode by auto-request, beside a loop in the on-chip RAM or in
+    // the buffer DRAM, in burst and in cycle steal mode. The moves: within a DRAM row, from one row to another, from
+    // the on-chip RAM to the DRAM, from the DRAM to the on-chip RAM, and within the on-chip RAM. The code's row is
+    // another one, and beside code in the DRAM a cycle-steal unit makes the code's next fetch open its row again.
+    constexpr uint32_t moves[5][2] = {{0x09002000, 0x09002100},
+                                      {0x09002000, 0x09004000},
+                                      {0x0f000000, 0x09004000},
+                                      {0x09002000, 0x0f000800},
+                                      {0x0f000000, 0x0f000800}};
+    struct Row
+    {
+        uint32_t code_at;
+        uint16_t chcr;
+        uint64_t cycles[5];
+    };
+    const Row rows[] = {{ram, auto_burst, {4, 10, 3, 3, 2}},
+                        {ram, auto_steal, {4, 10, 3, 3, 2}},
+                        {buffer, auto_burst, {4, 10, 3, 3, 2}},
+                        {buffer, auto_steal, {10, 13, 9, 9, 2}}};
+    for (const Row &row : rows)
+        for (unsigned m = 0; m < 5; ++m)
+            CHECK(dma_cost_of_four(row.chcr, moves[m][0], moves[m][1], row.code_at) == 4 * row.cycles[m]);
+}
+
+void dma_cycle_steal_goes_by_unit()
+{
+    // A cycle-steal transfer moves one unit after each of the CPU's bus cycles, and a burst moves them all before the
+    // next: after the write that starts it and four NOPs, from the DRAM where each is a bus cycle, the counts left.
+    for (const uint16_t chcr : {auto_steal, auto_burst})
+    {
+        Program p;
+        Board b(p, &clocked);
+        firmware_bsc(b);
+        b.write(sar0, 4, 0x0f000000);
+        b.write(dar0, 4, 0x0f000800);
+        b.write(tcr0, 2, 1024);
+        b.write(chcr0, 2, chcr);
+        std::vector<uint16_t> code(8, nop);
+        code[0] = store_w;
+        place(b, buffer, code, dmaor);
+        cdblock_cpu cpu = b.cpu();
+        cpu.r[2] = 1;
+        cdblock_set_cpu(b, &cpu);
+        cycles_of(b, 5);
+        const uint32_t left = b.peek(tcr0, 2);
+        CHECK(chcr == auto_burst ? left == 0 : left > 1016 && left < 1024);
+    }
+}
+
+void dma_single_address_uses_wcr2()
+{
+    // A single address read of the DRAM for the host (channel 1, from memory to the device) takes WCR2's states, not
+    // WCR1's: at DRW1's long pitch a full access of five states and columns of two, at short pitch four and columns of
+    // one. The control keeps WCR1 at long pitch both times.
+    constexpr unsigned words = 64;
+    constexpr uint32_t source = 0x09002000;
+    const uint64_t lengths[2] = {5 + 2 * (words - 1), 4 + (words - 1)};
+    const uint16_t wcr2[2] = {0xffff, 0xfdff};
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        uint64_t clocks[2];
+        for (unsigned moves = 0; moves < 2; ++moves)
+        {
+            Program p;
+            Board b(p, &clocked);
+            firmware_bsc(b);
+            b.write(0x05ffffa4, 2, wcr2[i]);
+            b.write(0x05ffff50, 4, source); // SAR1
+            b.write(0x05ffff5a, 2, words);  // TCR1
+            b.write(0x05ffff5e, 2, 0x1209); // CHCR1: from memory to the device, source stepping, words, DE
+            b.write(dmaor, 2, 1);
+            std::vector<uint16_t> out(words);
+            const long moved = moves ? cdblock_host_transfer(b, words, nullptr, out.data()) : 0;
+            CHECK(moved == long(moves ? words : 0));
+            place(b, buffer, std::vector<uint16_t>(8, nop), 0);
+            clocks[moves] = cycles_of(b, 4);
+        }
+        // The code's first fetch opens its row either way.
+        CHECK(clocks[1] - clocks[0] == lengths[i]);
+    }
+}
+
+void dma_while_the_cpu_sleeps()
+{
+    // A cycle-steal transfer goes on while the CPU sleeps, a unit an event, and ends as long after its start as in
+    // burst mode: 64 words of two states each.
+    Program p;
+    Board b(p, &clocked);
+    firmware_bsc(b);
+    b.write(sar0, 4, 0x0f000000);
+    b.write(dar0, 4, 0x0f000800);
+    b.write(tcr0, 2, 64);
+    b.write(chcr0, 2, auto_steal);
+    place(b, buffer, {store_w, 0x001b, nop}, dmaor); // SLEEP
+    cdblock_cpu cpu = b.cpu();
+    cpu.r[2] = 1;
+    cdblock_set_cpu(b, &cpu);
+    CHECK(b.run() == CDBLOCK_EXIT_SLEEP);
+    const uint64_t asleep = cdblock_clock_cycles(b);
+    unsigned events = 0;
+    while (b.peek(tcr0, 2) && events < 200)
+    {
+        const uint64_t next = cdblock_clock_next(b);
+        CHECK(next > 0 && next <= 2);
+        cdblock_clock_advance(b, next ? next : 1);
+        ++events;
+    }
+    CHECK(b.peek(tcr0, 2) == 0 && (b.peek(chcr0 + 1, 1) & 2) && events >= 60);
+    CHECK(cdblock_clock_cycles(b) - asleep <= 128 && cdblock_clock_cycles(b) - asleep >= 120);
+    // No unit left: what comes next, if anything, is a link frame of the drive's.
+    CHECK(cdblock_clock_next(b) == 0 || cdblock_clock_next(b) > 2);
+}
+
+// RCR, RTCSR, RTCNT and RTCOR, each written as a word with its password in the upper byte.
+constexpr uint32_t rcr = 0x05ffffac, rtcsr = 0x05ffffae, rtcnt = 0x05ffffb0, rtcor = 0x05ffffb2;
+
+// The cycles 200 NOPs take at address, with the refresh timer at φ/2 matching RTCOR every 100 cycles.
+uint64_t refreshed_cycles(uint32_t address, uint8_t refresh, uint16_t wcr1)
+{
+    Program p;
+    p.sled();
+    Board b(p, &clocked);
+    firmware_bsc(b, wcr1);
+    b.write(rtcor, 2, 0x9600 | 49);
+    b.write(rcr, 2, 0x5a00 | refresh);
+    b.write(rtcsr, 2, 0xa508); // φ/2
+    if (address == buffer)
+        place(b, buffer, std::vector<uint16_t>(200, nop), 0);
+    return cycles_of(b, 200);
+}
+
+void refresh_holds_the_bus()
+{
+    // Code in the DRAM: each refresh holds the next fetch, which then opens the row again (three states more at long
+    // pitch). RCR 0x80 refreshes with one wait (RLW 0, RW1 set: four states), 0xb0 with four (seven); at short pitch,
+    // RW1 clear, with no waits: three states and the reopening's three. Off, the code takes what it took.
+    const uint64_t off = refreshed_cycles(buffer, 0x00, 0xffff);
+    CHECK(off == 5 + 199 * 2);
+    CHECK(refreshed_cycles(buffer, 0x80, 0xffff) == off + 4 * (4 + 3));
+    CHECK(refreshed_cycles(buffer, 0xb0, 0xffff) == off + 4 * (7 + 3));
+    CHECK(refreshed_cycles(buffer, 0x80, 0xfdff) == 4 + 199 + 2 * (3 + 3));
+    // Self-refresh takes no cycle, and code in the on-chip ROM goes in parallel with the refresh (Table 8.11).
+    CHECK(refreshed_cycles(buffer, 0xc0, 0xffff) == off);
+    CHECK(refreshed_cycles(0x400, 0xb0, 0xffff) == refreshed_cycles(0x400, 0x00, 0xffff));
+}
+
+void refresh_halts_a_burst()
+{
+    // A burst of 64 words from the DRAM to the DRAM holds 640 cycles; the six refreshes of four states that fall in
+    // it hold 24 more (p. 171). Then the code's first fetch opens its row.
+    uint64_t clocks[2];
+    const uint8_t refresh[2] = {0x00, 0x80};
+    for (unsigned i = 0; i < 2; ++i)
+    {
+        Program p;
+        Board b(p, &clocked);
+        firmware_bsc(b);
+        b.write(sar0, 4, 0x09002000);
+        b.write(dar0, 4, 0x09004000);
+        b.write(tcr0, 2, 64);
+        b.write(chcr0, 2, auto_burst);
+        b.write(rtcor, 2, 0x9600 | 49);
+        b.write(rcr, 2, 0x5a00 | refresh[i]);
+        b.write(rtcsr, 2, 0xa508);
+        b.write(dmaor, 2, 1);
+        place(b, buffer, std::vector<uint16_t>(8, nop), 0);
+        clocks[i] = cycles_of(b, 1);
+    }
+    CHECK(clocks[0] == 640 + 5 && clocks[1] == clocks[0] + 6 * 4);
+}
+
+void refresh_faster_than_itself()
+{
+    // RTCOR 0 at φ/2 matches every two cycles, and a refresh takes seven: a match while one is under way is taken as
+    // that one, so a burst ends and the CPU gets a bus cycle between refreshes.
+    Program p;
+    Board b(p, &clocked);
+    firmware_bsc(b);
+    b.write(sar0, 4, 0x09002000);
+    b.write(dar0, 4, 0x09004000);
+    b.write(tcr0, 2, 64);
+    b.write(chcr0, 2, auto_burst);
+    b.write(rtcor, 2, 0x9600);
+    b.write(rcr, 2, 0x5ab0);
+    b.write(rtcsr, 2, 0xa508);
+    b.write(dmaor, 2, 1);
+    place(b, buffer, std::vector<uint16_t>(100, nop), 0);
+    const uint64_t cycles = cycles_of(b, 100);
+    CHECK(cycles > 640 + 100 * 7 && cycles < 8000);
+}
+
+void refresh_timer_counts()
+{
+    // RTCNT counts φ/8 to RTCOR and clears, setting CMF, which a 0 written clears only after a read of 1. A count past
+    // RTCOR goes through FF first.
+    Program p;
+    Board b(p, &clocked);
+    b.write(rtcor, 2, 0x9609);
+    b.write(rtcsr, 2, 0xa510); // φ/8
+    b.write(rtcnt, 2, 0x0050); // a wrong password: ignored
+    cdblock_clock_advance(b, 79);
+    CHECK(b.peek(rtcnt + 1, 1) == 9 && b.peek(rtcsr + 1, 1) == 0x10);
+    cdblock_clock_advance(b, 1);
+    CHECK(b.peek(rtcnt + 1, 1) == 0 && b.peek(rtcsr + 1, 1) == 0x90);
+    b.write(rtcsr, 2, 0xa510); // CMF written 0 before it was read
+    CHECK(b.peek(rtcsr + 1, 1) == 0x90);
+    b.read(rtcsr, 2);
+    b.write(rtcsr, 2, 0xa510);
+    CHECK(b.peek(rtcsr + 1, 1) == 0x10);
+    b.write(rtcnt, 2, 0x69c8); // 200, past RTCOR: 56 counts to FF's wrap, 10 more to the match
+    cdblock_clock_advance(b, 8 * 66 - 1);
+    CHECK(b.peek(rtcsr + 1, 1) == 0x10);
+    cdblock_clock_advance(b, 1);
+    CHECK(b.peek(rtcsr + 1, 1) == 0x90);
+}
+
+void refresh_compare_interrupt()
+{
+    // CMIE requests the refresh timer's interrupt at IPRE's bits 7-4, vector 113, a module's: accepted three cycles
+    // after the match at cycle 80. Without CMIE nothing is requested.
+    const Program p = entry_program({113});
+    for (const uint16_t cmie : {uint16_t(0x40), uint16_t(0)})
+    {
+        Board b(p, &clocked);
+        unmask(b);
+        b.write(0x05ffff8c, 2, 0x0070); // IPRE: the refresh timer at 7
+        cdblock_add_stop(b, entry_handler);
+        b.write(rtcor, 2, 0x9609);
+        b.write(rtcsr, 2, 0xa510 | cmie);
+        if (cmie)
+        {
+            CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
+            CHECK(cdblock_clock_cycles(b) == 80 + 3 + 9);
+        }
+        else
+        {
+            CHECK(b.run(300) == CDBLOCK_EXIT_BUDGET);
+        }
+    }
+}
 }
 
 const std::vector<Test> cycle_tests = {
@@ -796,4 +1127,14 @@ const std::vector<Test> cycle_tests = {
     {"cycles: a run with its budget in cycles", budget_in_cycles},
     {"cycles: a saved state counts as its board", state_keeps_the_cycles},
     {"cycles: the trace's cycle column", trace_shows_the_cycle},
+    {"cycles: a DMA unit's bus cycles hold the bus", dma_units_hold_the_bus},
+    {"cycles: DMA units against a console's figures", dma_units_as_on_a_console},
+    {"cycles: a cycle-steal transfer goes by unit", dma_cycle_steal_goes_by_unit},
+    {"cycles: a single address DMA takes WCR2's states", dma_single_address_uses_wcr2},
+    {"cycles: a transfer while the CPU sleeps", dma_while_the_cpu_sleeps},
+    {"cycles: a refresh holds the bus", refresh_holds_the_bus},
+    {"cycles: a refresh halts a burst", refresh_halts_a_burst},
+    {"cycles: a period shorter than a refresh", refresh_faster_than_itself},
+    {"cycles: the refresh timer counts", refresh_timer_counts},
+    {"cycles: the refresh timer's interrupt", refresh_compare_interrupt},
 };

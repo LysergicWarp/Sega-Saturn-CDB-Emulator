@@ -1,12 +1,14 @@
 #pragma once
 // The SH7034's on-chip supporting modules in the 512-byte register space at 0x05fffe00: the
 // interrupt controller, the DMA controller, the timer pulse unit (ITU), serial channels 0 and 1 and
-// the ports, with the bus state controller, watchdog and other modules kept as registers only.
+// the ports and the bus state controller's refresh, with its other registers, the watchdog and other modules kept as
+// registers only.
 // References are to the SH7032/SH7034 Hardware Manual, REJ09B0272-0700.
 //
 // Without the board's clock, counters change only when the board or the CPU writes them, input
 // captures and compare matches happen when the board raises them, and a DMA channel moves data
 // when its request arrives. With it, each started ITU channel counts its prescaled internal clock.
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -96,8 +98,7 @@ class Sh7034
     }
 
     // BSC (section 8.2): the states of a CPU bus cycle, from the registers as last written. No wait
-    // state comes from WAIT: the board ties pin 56 high, and the firmware sets it to PA3. The DMAC's
-    // cycles take no states and leave the DRAM's row as it is.
+    // state comes from WAIT: the board ties pin 56 high, and the firmware sets it to PA3.
     // An on-chip module's register (Table 8.4).
     static constexpr unsigned module_states = 3;
     // Areas 0 and 2, or area 6: one state and WCR3's long wait of 1 to 4 (section 8.2.4).
@@ -111,7 +112,9 @@ class Sh7034
     // and the row's one (sections 8.2.5 and 8.5). In burst operation an access in the row of the
     // last one is a column cycle alone. As ordinary memory the cycle takes one or two states.
     // Without burst operation and in RAS up mode the precharge is charged each time, unconfirmed.
-    unsigned area1_states(uint32_t address, bool write);
+    // A single address DMA cycle (single) takes WCR2's states in place of WCR1's, and a write at
+    // short pitch in burst operation a silent cycle more (Tables 8.5 and 8.6, p. 154).
+    unsigned area1_states(uint32_t address, bool write, bool single = false);
     // A bus cycle outside area 1. In RAS up mode it closes the DRAM's row, in RAS down mode the
     // row stays open (section 8.5.5).
     void left_area1()
@@ -124,6 +127,47 @@ class Sh7034
     // mode from the device, word is the device's data. To the device, the unit's data is returned
     // in word. False when the channel is not enabled for an external request.
     bool dreq(unsigned channel, uint16_t &word);
+    // With the clock the DMAC's bus cycles hold the bus, each from the end of the one before, and
+    // the CPU's next bus cycle waits until bus_free (sections 9.3.4 and 9.3.5). A burst's units, a
+    // request's and a DREQ's hold it as they move. refreshing: a cycle that a refresh holds off.
+    void hold_bus(unsigned states, bool refreshing)
+    {
+        bus_free = std::max({bus_free, clock, refreshing ? refresh_free : uint64_t(0)}) + states;
+        dma_refreshing = refreshing;
+    }
+    // Refresh (section 8.5.6). With the clock RTCNT counts the clock CKS selects, and each match with RTCOR sets CMF
+    // and, with RFSHE set and RMODE clear, takes a CAS-before-RAS cycle, which the DRAM's cycles and the writes to
+    // other external space wait for until refresh_free_at (Table 8.11). occupy: a CPU cycle of those from now, which
+    // a refresh requested during it follows.
+    uint64_t refresh_free_at() const
+    {
+        return refresh_free;
+    }
+    void occupy(unsigned states)
+    {
+        cpu_busy = clock + states;
+    }
+    bool dram_enabled() const
+    {
+        return regs[onchip::BCR] & onchip::bcr::DRAME;
+    }
+    uint64_t bus_free_at() const
+    {
+        return bus_free;
+    }
+    // With the clock a cycle-steal auto request channel's units go one at a time between the
+    // CPU's bus cycles (Figure 9.10): steal moves the next one while steal_pending. A write from
+    // outside the CPU takes them all.
+    bool steal_pending() const
+    {
+        return stealing;
+    }
+    void steal();
+    void drain_steals()
+    {
+        while (stealing)
+            steal();
+    }
     // A word unit at an odd address is a DMA address error (Table 4.5). The unit completes and is
     // counted, then AE stops every channel (section 9.3.6) and the CPU takes vector 10 after its
     // instruction. The unit's cycles go to the address with the low bit cleared, and TE stays clear
@@ -277,9 +321,9 @@ class Sh7034
     static constexpr uint8_t event_interrupts = onchip::scr::TIE | onchip::scr::RIE | onchip::scr::TEIE;
     bool irq_line[8]{}, irq_latched[8]{};
     // The interrupt sources in Table 5.3's order: the user break, IRQ6 and IRQ7, the four DMA
-    // channels, three for each ITU channel and four for each SCI. A source's bit in requesting is
-    // set while it requests, and requested_at then holds the cycle its request began.
-    static constexpr unsigned request_sources = 30;
+    // channels, three for each ITU channel, four for each SCI and the refresh timer's compare match. A source's
+    // bit in requesting is set while it requests, and requested_at then holds the cycle its request began.
+    static constexpr unsigned request_sources = 31;
     uint32_t requesting = 0;
     std::array<uint64_t, request_sources> requested_at{};
     // Calls visit(index, requested, level, vector, irq) for each source in that order.
@@ -290,6 +334,15 @@ class Sh7034
     // reaches its bytes one by one.
     bool servicing = false, access_logged = false;
     uint64_t clock = 0;
+    // The cycle the DMAC's last bus cycle ends at, and whether a cycle-steal channel has a unit left.
+    uint64_t bus_free = 0;
+    bool stealing = false;
+    // The cycle of RTCNT's next match while CKS selects a clock, else 0; the cycle through which the last refresh
+    // holds the DRAM and the writes to external space; the cycle the CPU's cycle under way ends at, which at an
+    // instruction's end is past; CMF as RTCSR was last read; whether the DMAC's last cycle was one a refresh holds off.
+    uint64_t rtc_next = 0, refresh_free = 0, cpu_busy = 0;
+    uint8_t rtcsr_read = 0;
+    bool dma_refreshing = false;
     // The DRAM's open row: the address of the last CPU access to it, while RAS has stayed low.
     bool row_open = false;
     uint32_t row_address = 0;
@@ -348,7 +401,16 @@ class Sh7034
     unsigned ipr(unsigned offset, unsigned nibble) const;
     bool dma_enabled(unsigned n) const;
     void dma_unit(unsigned n, unsigned rs, uint16_t *device);
+    // The shift of φ that RTCNT counts, 0 while it stands.
+    unsigned rtc_shift() const;
+    uint8_t rtc_count() const;
+    // RTCNT at count from now: its next match with RTCOR.
+    void rtc_schedule(uint8_t count);
+    void rtc_match();
+    void refresh_write(unsigned offset, uint8_t value);
     void dma_service();
+    // The channel whose cycle-steal unit is next, in priority order below before, or -1.
+    int steal_channel(unsigned before = 4) const;
     bool dma_source(unsigned rs) const;
     void dma_withdraw(unsigned rs);
     void sci0_write_ssr(uint8_t value);

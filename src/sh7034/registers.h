@@ -131,6 +131,22 @@ namespace wcr1
 {
 constexpr uint8_t RW1 = 0x02, WW1 = 0x02;
 }
+namespace wcr2
+{
+// Area 1's bit of the upper byte (DRW1, reads) and of the lower (DWW1, writes).
+constexpr uint8_t AREA1 = 0x02;
+}
+// The refresh control register's lower byte (section 8.2.6) and the refresh timer control/status register's (8.2.7).
+namespace rcr
+{
+constexpr uint8_t RFSHE = 0x80, RMODE = 0x40, RLW = 0x30;
+constexpr unsigned RLW_SHIFT = 4;
+}
+namespace rtcsr
+{
+constexpr uint8_t CMF = 0x80, CMIE = 0x40, CKS = 0x38;
+constexpr unsigned CKS_SHIFT = 3;
+}
 namespace wcr3
 {
 // A02LW and A6LW, two bits each: the long wait of areas 0 and 2 and of area 6, less one state.
@@ -173,7 +189,8 @@ constexpr unsigned PB10MD_SHIFT = 4, PB10MD_RXD1 = 2;
 namespace vectors
 {
 constexpr unsigned USER_BREAK = 12, IRQ0 = 64, IRQ6 = 70, IRQ7 = 71, DEI0 = 72, IMIA0 = 80, IMIB0 = 81, OVI0 = 82,
-                   ERI0 = 100, RXI0 = 101, TXI0 = 102, TEI0 = 103, ERI1 = 104, RXI1 = 105, TXI1 = 106, TEI1 = 107;
+                   ERI0 = 100, RXI0 = 101, TXI0 = 102, TEI0 = 103, ERI1 = 104, RXI1 = 105, TXI1 = 106, TEI1 = 107,
+                   CMI = 113;
 }
 
 }

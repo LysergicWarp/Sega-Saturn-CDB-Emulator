@@ -225,6 +225,9 @@ class Board final : public Sh1Port, public DrivePort
     {
         cpu.request_check();
     }
+    // A DMA bus cycle's states, held on the bus: a dual address cycle takes those of a CPU access
+    // (WCR1), a single address one those of WCR2 (section 9.3.5). Nothing without the clock.
+    void dma_cycle(uint32_t address, unsigned size, bool write, bool single);
     uint32_t dma_read(uint32_t address, unsigned size)
     {
         return load(address, size, Master::Dma);
@@ -404,6 +407,23 @@ class Board final : public Sh1Port, public DrivePort
     // changes clear it through events_moved.
     uint64_t device_due = 0;
     void advance_events(uint64_t elapsed);
+    // The CPU waits here while the DMAC holds the bus, before its states without a bus cycle. A refresh does not
+    // stop those.
+    void wait_bus();
+    // A CPU bus cycle: it waits while the DMAC holds the bus, and for a refresh if the two can't go together, then
+    // takes its states, at least at_least.
+    void cpu_cycle(uint32_t address, unsigned size, bool write, unsigned at_least = 0);
+    // The cycle of a sleeping CPU's next cycle-steal unit, 0 for none.
+    uint64_t steal_due() const
+    {
+        return cpu.sleeping() && sh7034_.steal_pending() ? sh7034_.bus_free_at() : 0;
+    }
+    // After a CPU bus cycle a cycle-steal channel takes the bus for a unit.
+    void after_cpu_cycle()
+    {
+        if (sh7034_.steal_pending())
+            sh7034_.steal();
+    }
     uint32_t current_pc = 0;
     // A CPU address error raised and not yet taken, one being taken, and its exception's entry, up
     // to the handler's first instruction. Address errors the entry's stacking raises are ignored
