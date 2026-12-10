@@ -73,6 +73,13 @@ class Sh1
     static constexpr uint32_t SH_Q = 0x00000100;
     static constexpr uint32_t SH_M = 0x00000200;
     static constexpr uint32_t SH_FLAGS = SH_M | SH_Q | SH_I | SH_S | SH_T;
+    // MACH as the SH-1 holds it: its low 10 bits, with bit 9 read in bits 31 to 10 (Hardware Manual
+    // 2.1.3 and Programming Manual Figure 2.3, printed 19). LDS and LDS.L keep bits 9 to 0 and copy
+    // bit 9 above them (Programming Manual 6.28, printed 103-104).
+    static constexpr uint32_t mach_bits(uint32_t value)
+    {
+        return (value & 0x3ff) | ((value & 0x200) ? 0xfffffc00u : 0);
+    }
 
     explicit Sh1(Sh1Port &owner) : port(&owner)
     {
@@ -92,13 +99,6 @@ class Sh1
     void request_check()
     {
         test_irq = true;
-    }
-    // MACH as the SH-1 holds it: its low 10 bits, with bit 9 read in bits 31 to 10 (Hardware Manual
-    // 2.1.3 and Programming Manual Figure 2.3, printed 19). LDS and LDS.L keep bits 9 to 0 and copy
-    // bit 9 above them (Programming Manual 6.28, printed 103-104).
-    static constexpr uint32_t mach_bits(uint32_t value)
-    {
-        return (value & 0x3ff) | ((value & 0x200) ? 0xfffffc00u : 0);
     }
     // SLEEP waiting for an interrupt.
     bool sleeping() const

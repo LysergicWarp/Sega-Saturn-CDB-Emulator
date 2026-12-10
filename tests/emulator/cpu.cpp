@@ -189,8 +189,8 @@ void mach_width()
 {
     // The SH-1's MACH holds 10 bits, read with bit 9 in bits 31 to 10 (Hardware Manual 2.1.3,
     // Programming Manual 6.28 and 6.61). On a console with CDB106, code in the buffer DRAM read
-    // back 0x000001ff and 0xfffffe00 for the first two values (LysergicWarp/Sega-Saturn-CDB-Emulator
-    // issue 19).
+    // back 0x000001ff and 0xfffffe00 for these two values, through LDS and STS and through LDS.L
+    // and STS.L.
     Program p;
     p.li(0, 0x123451ff);
     p.lds_mach(0);
@@ -199,20 +199,21 @@ void mach_width()
     p.lds_mach(0);
     p.op(0x020a); // STS MACH,R2
     p.li(4, 0x0f000100);
-    p.op(0x4406); // LDS.L @R4+,MACH: 0xabcdeecb
-    p.op(0x030a); // STS MACH,R3
-    p.li(5, 0x0f000110);
-    p.op(0x4502); // STS.L MACH,@-R5
+    p.li(5, 0x0f000118);
+    p.op(0x4406); // LDS.L @R4+,MACH: 0x123451ff
+    p.op(0x4502); // STS.L MACH,@-R5: to 0x0f000114
+    p.op(0x4406); // LDS.L @R4+,MACH: 0x12345200
+    p.op(0x4502); // STS.L MACH,@-R5: to 0x0f000110
     const uint32_t loop = p.loop();
     p.pool();
     Board b(p);
-    const uint8_t word[4] = {0xab, 0xcd, 0xee, 0xcb};
-    cdblock_poke(b, 0x0f000100, word, 4);
+    const uint8_t words[8] = {0x12, 0x34, 0x51, 0xff, 0x12, 0x34, 0x52, 0x00};
+    cdblock_poke(b, 0x0f000100, words, 8);
     cdblock_add_stop(b, loop);
     CHECK(b.run() == CDBLOCK_EXIT_STOP);
     auto c = b.cpu();
-    CHECK(c.r[1] == 0x000001ff && c.r[2] == 0xfffffe00 && c.r[3] == 0xfffffecb);
-    CHECK(c.mach == 0xfffffecb && b.peek(0x0f00010c, 4) == 0xfffffecb);
+    CHECK(c.r[1] == 0x000001ff && c.r[2] == 0xfffffe00);
+    CHECK(b.peek(0x0f000114, 4) == 0x000001ff && b.peek(0x0f000110, 4) == 0xfffffe00 && c.mach == 0xfffffe00);
     // The caller's MACH is kept as the SH-1 would.
     c.mach = 0x12345200;
     CHECK(cdblock_set_cpu(b, &c) == 0 && b.cpu().mach == 0xfffffe00);
@@ -220,31 +221,61 @@ void mach_width()
 
 void saturating_mac_overflow()
 {
-    // MAC.W with S set saturates in MACL alone, and an overflow sets MACH's bit 0 and leaves its
-    // other bits (Programming Manual 6.30 and 6.31). A sum that stays in range leaves MACH.
-    for (const bool overflow : {true, false})
-    {
+    // MAC.W with S set saturates in MACL alone, and an overflow either way sets MACH's bit 0
+    // (Programming Manual 6.30 and 6.31). A sum that stays in range leaves MACH.
+    using Mac = std::pair<uint32_t, uint32_t>;
+    // From MACH and MACL as given, with S set, the MACH and MACL each MAC.W of x[i] times y[i]
+    // leaves, and those CLRMAC leaves after them.
+    const auto macs = [](uint32_t mach, uint32_t macl, std::vector<int16_t> x, std::vector<int16_t> y) {
         Program p;
         p.mov(2, 0);
         p.ldc_sr(0); // S set, no other bit: the SH-1 has no SETS
-        p.li(0, 0x00000100);
+        p.li(0, mach);
         p.lds_mach(0);
-        p.li(0, overflow ? 0x7fffffff : 0x7ffffffe);
+        p.li(0, macl);
         p.lds_macl(0);
         p.li(4, 0x0f000100);
-        p.li(5, 0x0f000102);
-        p.mac_w(5, 4);
-        p.sts_macl(6);
+        p.li(5, 0x0f000110);
+        p.li(6, 0x0f000120);
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            p.mac_w(5, 4);
+            p.op(0x4612); // STS.L MACL,@-R6
+            p.op(0x4602); // STS.L MACH,@-R6
+        }
+        p.op(0x0028); // CLRMAC
         const uint32_t loop = p.loop();
         p.pool();
         Board b(p);
-        const uint8_t ones[4] = {0, 1, 0, 1};
-        cdblock_poke(b, 0x0f000100, ones, 4);
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            const uint8_t a[2] = {uint8_t(uint16_t(x[i]) >> 8), uint8_t(x[i])};
+            const uint8_t c[2] = {uint8_t(uint16_t(y[i]) >> 8), uint8_t(y[i])};
+            cdblock_poke(b, uint32_t(0x0f000100 + 2 * i), a, 2);
+            cdblock_poke(b, uint32_t(0x0f000110 + 2 * i), c, 2);
+        }
         cdblock_add_stop(b, loop);
         CHECK(b.run() == CDBLOCK_EXIT_STOP);
-        const auto c = b.cpu();
-        CHECK(c.r[6] == 0x7fffffff && c.mach == (overflow ? 0x101u : 0x100u));
-    }
+        std::vector<Mac> after;
+        for (size_t i = 0; i < x.size(); ++i)
+        {
+            const uint32_t at = uint32_t(0x0f000120 - 8 * (i + 1));
+            after.push_back({b.peek(at, 4), b.peek(at + 4, 4)});
+        }
+        const auto cpu = b.cpu();
+        after.push_back({cpu.mach, cpu.macl});
+        return after;
+    };
+    // On a console with CDB106: from MACH 0 an overflow either way sets MACH to 1, and a sum in
+    // range leaves 0x155.
+    CHECK(macs(0, 0x7fffffff, {1}, {1}) == (std::vector<Mac>{{1, 0x7fffffff}, {0, 0}}));
+    CHECK(macs(0, 0x80000000, {1}, {-1}) == (std::vector<Mac>{{1, 0x80000000}, {0, 0}}));
+    CHECK(macs(0x155, 0, {1}, {1}) == (std::vector<Mac>{{0x155, 1}, {0, 0}}));
+    // Unconfirmed: that an overflow leaves MACH's other bits, the manual's operation. The console's
+    // overflows started with MACH at 0.
+    CHECK(macs(0x100, 0x7fffffff, {1}, {1}) == (std::vector<Mac>{{0x101, 0x7fffffff}, {0, 0}}));
+    // The bit stays through a MAC.W whose sum stays in range, and CLRMAC clears it.
+    CHECK(macs(0, 0x7fffffff, {1, 1}, {1, -1}) == (std::vector<Mac>{{1, 0x7fffffff}, {1, 0x7ffffffe}, {0, 0}}));
 }
 
 void pc_relative_in_delay_slots()

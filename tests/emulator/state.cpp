@@ -1562,6 +1562,10 @@ void values()
         // error, so an odd one would be fetched from.
         const size_t delay = sleep - 4, pc = delay - 92, sr = pc + 8;
         refuses(b, state, sr, 0x04, "SR");
+        // MACH follows SR: one that is not 10 bits with bit 9 above them is refused.
+        auto wide = state;
+        put32(wide, sr + 4, 0x12345678);
+        refuses(b, wide, sr + 4, 0x78, "MACH");
         auto slot = state;
         slot[delay + 1] = 1;
         refuses(b, slot, pc, 1, "PC in a delay slot");

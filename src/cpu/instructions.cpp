@@ -525,9 +525,10 @@ void Sh1::MAC_W(uint32_t m, uint32_t n) {
     int32_t ans = int32_t(bit(state.macl, 31)) + dest;
 
     if (state.sr & SH_S) {
-        // Saturating, the sum stays in MACL, and an overflow sets MACH's bit 0 and leaves its
-        // other bits (Programming Manual 6.30 and 6.31, printed 108-110), where MAME's SH-2 leaves
-        // MACH alone.
+        // Saturating, the sum stays in MACL, and an overflow either way sets MACH's bit 0
+        // (Programming Manual 6.30 and 6.31, printed 108-110), where MAME's SH-2 leaves MACH alone.
+        // Unconfirmed: that it leaves MACH's other bits, the manual's operation. The console's
+        // overflows started with MACH at 0.
         if (ans == 1 && src != 1) {
             state.macl = src == 0 ? 0x7fffffff : 0x80000000;
             state.mach |= 1;

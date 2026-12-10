@@ -217,7 +217,15 @@ Programming Manual. The CPU:
     in the 8-bit module space. This is unconfirmed: the manual gives the bus cycle only for an
     address error while an exception stacks, which completes with the address unchanged and the data
     undefined (section 4.8.3).
-- MAC.W's 42-bit result on the SH-1 when S is clear.
+- MACH as the SH-1 holds it: 10 bits, read with bit 9 in bits 31 to 10. LDS, LDS.L and
+  `cdblock_set_cpu` keep bits 9 to 0 and copy bit 9 above them, and a state whose MACH is not so
+  fails to load (Hardware Manual 2.1.3; Programming Manual 6.28).
+- MAC.W's 42-bit result on the SH-1 when S is clear (Programming Manual 6.30).
+- MAC.W with S set saturates in MACL, and an overflow either way sets MACH's bit 0. The bit stays
+  until an LDS, a CLRMAC or a MAC.W with S clear changes MACH (Programming Manual 6.14, 6.30 and
+  6.31). On a console with CDB106 both overflows set MACH from 0 to 1, and a sum in range left
+  `0x155` as it was. Unconfirmed: that an overflow leaves MACH's other bits, as the manual's
+  operation has it. The overflows measured started with MACH at 0.
 - The address decode of section 8.3: A31..A28 are ignored, and A27 selects an area's 8- or 16-bit
   half. The mask ROM repeats through area 0, the on-chip modules through `0x05000000..0x05ffffff`
   and the on-chip RAM through `0x0f000000..0x0fffffff`.
