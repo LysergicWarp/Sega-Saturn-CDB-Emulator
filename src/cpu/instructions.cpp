@@ -798,7 +798,7 @@ void Sh1::NEG(uint32_t m, uint32_t n) {
 /*  NEGC    Rm,Rn */
 void Sh1::NEGC(uint32_t m, uint32_t n) {
     uint32_t temp = state.r[m];
-    state.r[n] = -temp - (state.sr & SH_T);
+    state.r[n] = 0 - temp - (state.sr & SH_T);
     if (temp || (state.sr & SH_T))
         state.sr |= SH_T;
     else

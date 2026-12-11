@@ -21,7 +21,7 @@ void RunControl::remove_stop(uint32_t pc)
 void RunControl::clear_stops()
 {
     stops.clear();
-    std::fill(rom_stops.begin(), rom_stops.end(), 0);
+    std::fill(rom_stops.begin(), rom_stops.end(), uint8_t(0));
 }
 
 void RunControl::add_write_stop(uint32_t start, uint32_t end)
@@ -38,7 +38,7 @@ void RunControl::clear_write_stops()
 void RunControl::add_code_range(uint32_t start, uint32_t end)
 {
     code_ranges.emplace_back(start, end);
-    std::fill(rom_code_ok.begin(), rom_code_ok.end(), 0);
+    std::fill(rom_code_ok.begin(), rom_code_ok.end(), uint8_t(0));
 }
 
 void RunControl::add_write_area(uint32_t start, uint32_t end)
@@ -50,7 +50,7 @@ void RunControl::clear_checks()
 {
     code_ranges.clear();
     write_areas.clear();
-    std::fill(rom_code_ok.begin(), rom_code_ok.end(), 0);
+    std::fill(rom_code_ok.begin(), rom_code_ok.end(), uint8_t(0));
 }
 
 bool RunControl::in_code(uint32_t pc)

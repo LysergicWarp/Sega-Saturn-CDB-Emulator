@@ -789,7 +789,8 @@ void Sh7034::pin_pulse(unsigned channel, bool b)
         (b ? tm.grb : tm.gra) = tm.tcnt;
         tm.tsr |= b ? tsr::IMFB : tsr::IMFA;
         // A capture into the register CCLR selects clears the counter (section 10.2.9).
-        if (((tm.tcr & tcr::CCLR) >> tcr::CCLR_SHIFT) == (b ? tcr::CLEAR_GRB : tcr::CLEAR_GRA))
+        const unsigned cclr = (tm.tcr & tcr::CCLR) >> tcr::CCLR_SHIFT;
+        if (cclr == (b ? tcr::CLEAR_GRB : tcr::CLEAR_GRA))
             tm.tcnt = 0;
         dma_service();
     };
