@@ -1064,11 +1064,12 @@ docker run --rm -v "${PWD}:/src" cdblock-build sh -c 'clang-tidy --quiet src/*.c
 ```
 
 MSVC builds the library and the tests too, without Make, from Visual Studio's Developer PowerShell
-opened for x64 (`-Arch amd64`), into `build/msvc/`. Warnings are errors at `/W4`. The DLL links
-Microsoft's C and C++ runtime statically.
+opened for x64 (`-Arch amd64`), into `build/msvc/`. Warnings are errors at `/W4`, without C4310,
+which a cast that takes a constant's low byte raises. The DLL links Microsoft's C and C++ runtime
+statically.
 
 ```
-$flags = '/nologo', '/std:c++20', '/permissive-', '/utf-8', '/EHsc', '/W4', '/WX', '/O2', '/MP', '/D_CRT_SECURE_NO_WARNINGS', '/Iinclude'
+$flags = '/nologo', '/std:c++20', '/permissive-', '/utf-8', '/EHsc', '/W4', '/wd4310', '/WX', '/O2', '/MP', '/D_CRT_SECURE_NO_WARNINGS', '/Iinclude'
 New-Item -ItemType Directory -Force build\msvc\lib, build\msvc\tests | Out-Null
 cl $flags /DCDBLOCK_BUILD /LD /Fobuild\msvc\lib\ /Febuild\msvc\cdblock.dll (Get-ChildItem src -Recurse -Filter *.cpp).FullName
 cl $flags /Fobuild\msvc\tests\ /Febuild\msvc\tests.exe (Get-ChildItem tests\emulator -Filter *.cpp).FullName (Get-ChildItem build\msvc\lib -Filter *.obj).FullName

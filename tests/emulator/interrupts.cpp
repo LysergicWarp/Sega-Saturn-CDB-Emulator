@@ -33,7 +33,7 @@ void irq6_acceptance()
     cdblock_add_stop(b, loop);
     cdblock_add_stop(b, back);
     CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == loop);
-    CHECK(cdblock_host_command(b, command) == 0);
+    CHECK(cdblock_host_command(b, host_command) == 0);
     CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == back);
     const auto c = b.cpu();
     CHECK(((c.sr >> 4) & 15) == 6 && c.r[15] == 0x0f001000 - 8);
@@ -77,7 +77,7 @@ void irq6_on_response_read()
     // The handler cleared the flag, so the line is down after RTE.
     CHECK(b.resume() == CDBLOCK_EXIT_STOP && b.cpu().pc == loop);
     // A command raises nothing with only the response-read flag enabled.
-    CHECK(cdblock_host_command(b, command) == 0);
+    CHECK(cdblock_host_command(b, host_command) == 0);
     CHECK(b.resume() == CDBLOCK_EXIT_STOP && b.cpu().pc == loop && b.log(CDBLOCK_LOG_INTERRUPT).size() == 1);
 }
 
@@ -95,7 +95,7 @@ void delay_slot_holds_interrupts()
     CHECK(b.run() == CDBLOCK_EXIT_STOP);
     // Execute the branch: the next boundary is its slot.
     CHECK(b.resume(1) == CDBLOCK_EXIT_BUDGET && b.cpu().delay == loop);
-    cdblock_host_command(b, command);
+    cdblock_host_command(b, host_command);
     CHECK(b.resume(1) == CDBLOCK_EXIT_BUDGET);
     // The slot ran first, then the interrupt, with the branch target as its return address.
     CHECK(b.cpu().pc == handler && b.pushed_pc() == loop && b.cpu().delay == 0);
@@ -122,7 +122,7 @@ void ldc_holds_interrupts()
         Board b(p);
         cdblock_add_stop(b, after);
         CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == after);
-        cdblock_host_command(b, command);
+        cdblock_host_command(b, host_command);
         CHECK(b.resume(1) == CDBLOCK_EXIT_BUDGET);
         // After LDC the boundary that follows accepts nothing (Table 4.9).
         CHECK(b.pushed_pc() == (ldc ? after + 2 : after));
@@ -151,7 +151,7 @@ void interrupt_priority()
         cdblock_add_stop(b, h7);
         CHECK(b.run() == CDBLOCK_EXIT_STOP);
         b.write(0x05ffff86, 2, ipr);
-        cdblock_host_command(b, command);
+        cdblock_host_command(b, host_command);
         cdblock_decoder_flags(b, 0x0010);
         CHECK(b.run() == CDBLOCK_EXIT_STOP);
         // Equal levels go by Table 5.3's order, IRQ6 first. A higher level wins outright.
@@ -178,7 +178,7 @@ void sleep_until_interrupt()
     CHECK(b.run() == CDBLOCK_EXIT_SLEEP && b.cpu().pc == sleeping);
     const uint64_t count = cdblock_instructions(b);
     CHECK(b.run() == CDBLOCK_EXIT_SLEEP && cdblock_instructions(b) == count);
-    cdblock_host_command(b, command);
+    cdblock_host_command(b, host_command);
     // The handler returns to SLEEP, which then falls through.
     CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == woken);
 }

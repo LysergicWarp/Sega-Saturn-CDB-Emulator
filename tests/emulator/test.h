@@ -114,7 +114,7 @@ inline uint64_t loop_instruction(uint64_t cycle)
 }
 
 // A host command for the tests that only need the interface's command flag raised.
-inline constexpr uint16_t command[4] = {0x0100, 0, 0, 0};
+inline constexpr uint16_t host_command[4] = {0x0100, 0, 0, 0};
 
 // SCI0 and ITU3 as the firmware sets them for the link: clocked synchronous at 50,000 bit/s,
 // transmitting and receiving, and COMREQ captured.
