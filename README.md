@@ -34,8 +34,8 @@ ROM dump the caller supplies.
 
 It is not cycle accurate. With the clock an instruction takes the cycles of its kind and of the
 memory it uses, but DRAM refresh, DMA transfers and exception entry take none, and the disc
-drive's timing is a guess. MPEG decoding and disc images are not modeled
-([what it does not model](#what-it-does-not-model)).
+drive's timing is a guess. MPEG decoding is not modeled, and the library loads no disc image: its
+caller serves the disc ([what it does not model](#what-it-does-not-model)).
 
 By default the board has no clock. Devices act only when the caller raises their events, and the
 CPU runs until a stop address, a write stop, a budget of instructions or cycles, or a SLEEP with no
@@ -338,8 +338,11 @@ a separate unit on the serial link. Three implementations come with the library:
 - Without device timing or the clock nothing happens unless the caller raises it.
 - ITU external clocks, phase counting, synchronous operation and complementary or
   reset-synchronized PWM.
-- The optical drive's own electronics, disc images, MPEG decoding, the A/D converter, the
-  timer pulse output and the watchdog's counting.
+- The optical drive's own electronics, MPEG decoding, the A/D converter, the timer pulse output
+  and the watchdog's counting.
+- Disc images. The library loads none: its caller serves a disc's sectors and subcode through
+  [the disc drive](#the-disc-drive)'s providers, as [the Python harness](#disc-images) does for a
+  cue sheet.
 - SCI0 in asynchronous mode, with an external clock, and receiving without transmitting. A transfer
   ends whole, so TDR's next byte and TEND come at its end, not as bit 7 goes out.
 - SCI0 with TE cleared, which on the chip sets TDRE and TEND and holds TDRE at 1 (sections 13.2.6
@@ -1118,8 +1121,15 @@ python -m cdblock --firmware dumps/cdb105.bin --card dumps/mpeg-card/vcd.bin
   (Authenticate Device) subcode 1, turns it on with `93` (Initialize MPEG) and asks `01` (Get
   Hardware Info) for the MPEG version. A scenario is a Python file run with the booted board
   ([examples](examples/README.md)). It finds `host`, the `cdblock.host.Host` that booted it,
-  `board`, `extension`, the card code given or None, and `profile`, the revision's profile module or
-  None, already defined.
+  `board`, `extension`, the card code given or None, `profile`, the revision's profile module or
+  None, and `drive`, the `cdblock.disc.Drive` with `--disc`'s disc in it or None, already defined.
+- `--disc SHEET` puts the disc of a cue sheet in the drive after the boot ([disc images](#disc-images)).
+  Without a scenario the run then makes disc authentication, `E0` subcode 0 into partition 5, and
+  prints the result `E1` gives with what it says. The check comes before the card's steps: the
+  firmware rejects `E0` while a card is on, and an accepted disc clears a card's code
+  ([lifecycle](https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Documentation/blob/main/docs/sh1-execution/lifecycle.md)).
+  The run exits with 0 whatever that result, with 1 when a step fails, and with 2 before the boot
+  for a sheet the harness refuses or a dump of no known revision.
 - `--extension` takes card code as `.s`, assembled with the binutils `CDBLOCK_BINUTILS` names, the
   first of `sh-elf-` and `sh2eb-elf-` on PATH or the Dockerfile's in `build/binutils/`, as `.elf`
   or as `.bin`, and encodes it into a card ROM. `--card` takes a card ROM already encoded.
@@ -1134,6 +1144,73 @@ python -m cdblock --firmware dumps/cdb105.bin --card dumps/mpeg-card/vcd.bin
   ring built from the dump's own tables. Its drive opens and closes the tray and changes the disc
   while it is open. A track of its disc takes a pregap and index marks, each written as the Q of
   its sectors.
+
+### Disc images
+
+`cdblock.disc.Image` is a disc read from a cue sheet, for the harness's drive:
+
+```python
+from cdblock.disc import Drive, Image
+
+drive = Drive(host)
+drive.insert(Image("game.cue", rom))
+```
+
+- `Image(sheet, rom, seeks=None, logo=...)` is a `Disc`, for a known revision as any disc. Its
+  tracks, pregaps, index marks and lead-out come from the sheet, and its Saturn header is the
+  image's own. Disc authentication's ring lies at every check position, built from the dump's
+  tables, and `seeks` and `logo` work as on any disc.
+- The sheet's commands: `FILE` with `BINARY`, one or more, each path relative to the sheet and an
+  absolute one as it is. `TRACK` of `MODE1/2352`, `MODE2/2352`, `MODE1/2048` or `AUDIO`, numbered
+  from 1. `INDEX`, `PREGAP`, `POSTGAP` and `FLAGS`. `REM`, `CATALOG`, `ISRC`, `TITLE`, `PERFORMER`,
+  `SONGWRITER` and `CDTEXTFILE` are passed over.
+- The first file's first sector is frame address 150, and each file follows the one before it. A
+  track starts at its `INDEX 01`, and the lead-out where the last file ends, after the last track's
+  `POSTGAP`. A sheet holds no lead-out, so where the imaged disc's started is not known.
+- The frames from `INDEX 00` to `INDEX 01` are the track's pregap, read from the file. A `PREGAP`
+  adds frames no file holds before them and moves what follows on by its length, as a `POSTGAP`
+  does after its track. Those frames read as the drive's own: a mode 1 header, or silence in an
+  audio track.
+- An `INDEX` of 2 or more is an index mark.
+- Every frame from 150 to the lead-out holds a Q, as on a pressed disc: its track's control/ADR
+  byte, the track, the index, the time in the track and the absolute time. In a pregap the index
+  is 0 and the time counts down, as `Disc.pregap` has it. A sheet holds no subcode: the Q follows
+  the sheet, and R to W are zeros.
+- A pregap of the first track holds the Q of track 1 at index 0. Its frames never play as audio,
+  as no frame before the first track does in the disc drive. Unconfirmed: whether a real drive
+  plays them.
+- A `PREGAP` of the first track moves its file on from frame address 150, as any `PREGAP` does.
+  With `PREGAP 00:02:00` there a disc's Saturn header lies at frame address 300, not 150, and disc
+  authentication ends with result 2.
+- A data track's control/ADR byte is `41` and an audio track's `01`. `FLAGS` adds `10` for `PRE`,
+  `20` for `DCP` and `80` for `4CH`, and nothing for `SCMS`.
+- A sector of 2352 bytes passes as the file holds it, its header unchecked. A `MODE1/2048` sector
+  gets the sync pattern, its frame address in BCD and mode 1. Its EDC and parity are zeros.
+- The sectors and the Q reach the drive through its sector and subcode providers as it reaches
+  them. The drive sets them as the image goes in, in place of any the board had, and drops them
+  as it leaves. An image so adds nothing to the board or to a saved state, and a board that loads
+  a state has no image until one goes into its drive.
+- What a test writes on the disc lies over the image: `write`, `write_audio`, `write_subcode`,
+  `missing`, `unreadable` and `unreachable` work as on any disc. Subcode written outside the
+  pregaps and index marks stays whole, and inside them takes their Q in bit 6.
+- The files are opened to read, never written, and stay open until the image's `close`.
+- `SheetError` refuses a sheet, with the sheet's name and line in the message:
+  - a file that is missing or holds no track, and another file type
+  - another track type or command, a command with another count of values, and a time that is
+    not `MM:SS:FF`
+  - tracks out of order or more than 99, a `TRACK` before any `FILE`, and a track without
+    `INDEX 01`
+  - an `INDEX`, `PREGAP`, `POSTGAP` or `FLAGS` outside a track
+  - a `PREGAP` that is repeated or comes after the track's indexes, and a `POSTGAP` that is
+    repeated or comes before its `INDEX 01`
+  - a `FLAGS` without a flag or with one other than `PRE`, `DCP`, `4CH` and `SCMS`
+  - a file whose tracks differ in sector size or whose size is no multiple of it
+  - indexes out of order, over 99 or past their file's end, and a file whose first index is not
+    at `00:00:00`
+  - a second session
+  - an image that reaches frame address 299,300, where the ring starts
+  - a sheet without a track, by the sheet's name alone
+- A second session, other image formats, subcode files and the lead-in's own Q are not read.
 
 [`payload.py`](scripts/payload/payload.py) encodes and decodes extension payloads and card ROMs.
 In [`scripts/ring/`](scripts/ring/), `ring.py` replays disc authentication's checks and `make.py`
@@ -1161,6 +1238,11 @@ has that name, as on Windows.
   read and loaded into a new board.
 - `authentication`: disc authentication on the disc drive at the edges of the drive timings the
   firmware accepts, and on discs that fail it.
+- `image`: [disc images](#disc-images) the test builds: their tracks, sectors and Q against the
+  sheet, each sheet refused, and on CDB105 the TOC and disc authentication, sectors read through
+  `10`, an ISO 9660 volume's root and files through `70` to `74`, audio plays, a read into a
+  pregap, sectors written over an image, a tray closed on another image, a saved state's size and
+  `--disc` on the command line.
 
 The run first names each dump that is missing or not the known one, then each test runs what the
 dumps there allow. The extension cases need the binutils `--extension` uses. Results go to

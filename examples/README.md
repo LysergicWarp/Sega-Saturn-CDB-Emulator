@@ -34,8 +34,8 @@ python -m cdblock --firmware dumps/cdb105.bin --extension examples/decompress-ex
 
 The harness assembles the extension, encodes it into a card ROM and boots the firmware with the
 card. A scenario then runs with `host`, the `cdblock.host.Host` that booted it, `board`,
-`extension` and `profile` defined ([the Python harness](../README.md#the-python-harness)). Each
-scenario's header says what it checks and the files it reads and writes.
+`extension`, `profile` and `drive` defined ([the Python harness](../README.md#the-python-harness)).
+Each scenario's header says what it checks and the files it reads and writes.
 
 ## Status
 

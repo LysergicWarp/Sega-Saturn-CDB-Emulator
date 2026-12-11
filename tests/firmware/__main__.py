@@ -3,7 +3,7 @@
 usage:
   python -m tests.firmware [--dumps DIR] [--out DIR] [TEST ...]
 
-TEST is decoder, encoding, scripts, package or authentication, all five by default. --dumps names
+TEST is decoder, encoding, scripts, package, authentication or image, all six by default. --dumps names
 the folder of dumps that dumps/README.md lists, the repository's dumps/ by default. The run names
 each dump missing, then each test runs the parts its dumps allow. The extension cases assemble the
 example extensions with the binutils CDBLOCK_BINUTILS names, the first of sh-elf- and sh2eb-elf- on
@@ -25,7 +25,7 @@ from cdblock import extension as extensions
 from .common import Dumps
 
 REPOSITORY = pathlib.Path(__file__).resolve().parents[2]
-TESTS = ["decoder", "encoding", "scripts", "package", "authentication"]
+TESTS = ["decoder", "encoding", "scripts", "package", "authentication", "image"]
 
 
 def binutils():
