@@ -32,14 +32,16 @@ change and answers the review. [AGENTS.md](AGENTS.md) tells such a tool when to 
 
 ## Tests
 
-A pull request's checks run on GitHub on each push, in the `Dockerfile`'s image, and pass before
-review. A first pull request's checks run once a maintainer approves them.
+A pull request's checks run on GitHub on each push and pass before review. All but the MSVC build
+run in the `Dockerfile`'s image. A first pull request's checks run once a maintainer approves them.
 
 - `make test`, under the sanitizers.
 - `make format` changes nothing (clang-format 23).
 - clang-tidy reports nothing, with the command in the README's
   [Building](README.md#building).
 - The image's build of `libcdblock.so` and `cdblock.dll`, and of the tests against libc++.
+- The build of the library and the tests with MSVC, from a Developer PowerShell with the commands
+  in the README's [Building](README.md#building).
 
 `make firmware-test` needs the dumps, so it runs on your machine, with the CDB105 dump in `dumps/`
 ([dumps/README.md](dumps/README.md)). The dumps are not in the repository and never go into it.

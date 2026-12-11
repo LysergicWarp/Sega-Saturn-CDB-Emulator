@@ -1063,6 +1063,17 @@ It has clang-tidy as well, with its checks in `.clang-tidy`. On Linux and in Pow
 docker run --rm -v "${PWD}:/src" cdblock-build sh -c 'clang-tidy --quiet src/*.cpp src/*/*.cpp tests/emulator/*.cpp -- -std=c++20 -Iinclude -DCDBLOCK_BUILD -stdlib=libstdc++ --gcc-install-dir=/usr/local/lib/gcc/x86_64-linux-gnu/14.4.0'
 ```
 
+MSVC builds the library and the tests too, without Make, from Visual Studio's Developer PowerShell
+opened for x64 (`-Arch amd64`), into `build/msvc/`. Warnings are errors at `/W4`. The DLL links
+Microsoft's C and C++ runtime statically.
+
+```
+$flags = '/nologo', '/std:c++20', '/permissive-', '/utf-8', '/EHsc', '/W4', '/WX', '/O2', '/MP', '/D_CRT_SECURE_NO_WARNINGS', '/Iinclude'
+New-Item -ItemType Directory -Force build\msvc\lib, build\msvc\tests | Out-Null
+cl $flags /DCDBLOCK_BUILD /LD /Fobuild\msvc\lib\ /Febuild\msvc\cdblock.dll (Get-ChildItem src -Recurse -Filter *.cpp).FullName
+cl $flags /Fobuild\msvc\tests\ /Febuild\msvc\tests.exe (Get-ChildItem tests\emulator -Filter *.cpp).FullName (Get-ChildItem build\msvc\lib -Filter *.obj).FullName
+```
+
 A CMake project (3.16 or later) can add this directory instead. `add_subdirectory` gives the static
 library target `cdblock`, alias `cdblock::cdblock`, with `include/` public. It builds the library
 alone, without the Makefile's warning flags.
