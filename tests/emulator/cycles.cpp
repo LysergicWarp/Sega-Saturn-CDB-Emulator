@@ -360,7 +360,7 @@ void sleep_on_the_clock()
     CHECK(cdblock_clock_cycles(b) == before + 3);
     // Asleep, a run passes no cycles.
     CHECK(cdblock_run_cycles(b, 1000, &pc) == CDBLOCK_EXIT_SLEEP && cdblock_clock_cycles(b) == before + 3);
-    CHECK(cdblock_host_command(b, command) == 0);
+    CHECK(cdblock_host_command(b, host_command) == 0);
     cdblock_add_stop(b, sleeping);
     cdblock_add_stop(b, woken);
     CHECK(cdblock_run_cycles(b, 1000, &pc) == CDBLOCK_EXIT_STOP && pc == sleeping);
@@ -412,7 +412,7 @@ void interrupt_wait_and_entry()
         unmask(b);
         cdblock_add_stop(b, entry_handler);
         CHECK(b.run(10) == CDBLOCK_EXIT_BUDGET && cdblock_clock_cycles(b) == 10);
-        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(cdblock_host_command(b, host_command) == 0);
         // The controller's decision is the board's next event.
         CHECK(cdblock_clock_next(b) == 4);
         CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
@@ -434,7 +434,7 @@ void interrupt_wait_and_entry()
         Board b(p);
         unmask(b);
         cdblock_add_stop(b, entry_handler);
-        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(cdblock_host_command(b, host_command) == 0);
         CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_instructions(b) == 0);
     }
     {
@@ -447,7 +447,7 @@ void interrupt_wait_and_entry()
         cdblock_set_cpu(b, &cpu);
         cdblock_add_stop(b, entry_handler);
         CHECK(b.run(10) == CDBLOCK_EXIT_BUDGET);
-        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(cdblock_host_command(b, host_command) == 0);
         CHECK(cdblock_clock_next(b) == 0);
         cpu = b.cpu();
         cpu.sr = 0x50;
@@ -470,7 +470,7 @@ void request_decided_under_a_higher_one()
     unmask(b);
     match_in_ten(b); // requested at cycle 10, decided at 13
     CHECK(b.run(12) == CDBLOCK_EXIT_BUDGET && cdblock_clock_cycles(b) == 12);
-    CHECK(cdblock_host_command(b, command) == 0); // requested at 12, decided at 16
+    CHECK(cdblock_host_command(b, host_command) == 0); // requested at 12, decided at 16
     CHECK(b.run(1) == CDBLOCK_EXIT_BUDGET && b.cpu().pc == irq_handler);
     CHECK(cdblock_clock_cycles(b) == 13 + 9 + 9 && cdblock_instructions(b) == 13);
     CHECK(b.pushed_pc() == entry_handler && b.peek(b.cpu().r[15] + 8, 4) == 0x400 + 2 * 13);
@@ -507,11 +507,11 @@ void interrupt_request_withdrawn()
     Board b(p, &clocked);
     unmask(b);
     cdblock_add_stop(b, entry_handler);
-    CHECK(cdblock_host_command(b, command) == 0);
+    CHECK(cdblock_host_command(b, host_command) == 0);
     CHECK(b.run(3) == CDBLOCK_EXIT_BUDGET && cdblock_clock_cycles(b) == 3);
     b.write(0x0a000004, 2, 0x0000); // the command flag cleared
     CHECK(b.run(20) == CDBLOCK_EXIT_BUDGET && b.log(CDBLOCK_LOG_INTERRUPT).empty());
-    CHECK(cdblock_host_command(b, command) == 0);
+    CHECK(cdblock_host_command(b, host_command) == 0);
     CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
     CHECK(cdblock_clock_cycles(b) == 23 + 4 + 9 && b.log(CDBLOCK_LOG_INTERRUPT).size() == 1);
 }
@@ -544,7 +544,7 @@ void entry_accesses()
         cdblock_set_cpu(b, &cpu);
         cdblock_add_stop(b, entry_handler);
         CHECK(cycles_of(b, 1) == 6);
-        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(cdblock_host_command(b, host_command) == 0);
         CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
         const uint64_t entered = 6 + 4 + 5 + 1 + 2 + (same_row ? 4u : 7u);
         CHECK(cdblock_clock_cycles(b) == entered);
@@ -561,7 +561,7 @@ void entry_accesses()
         cpu.r[15] = stack;
         cdblock_set_cpu(b, &cpu);
         cdblock_add_stop(b, entry_handler);
-        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(cdblock_host_command(b, host_command) == 0);
         CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_clock_cycles(b) == 4 + 5 + 1 + 7 + 4 + 1);
         CHECK(b.peek(stack - 8, 4) == 0x400 + 2 * 4 && b.peek(stack - 4, 4) == 0);
     }
@@ -574,7 +574,7 @@ void entry_accesses()
         place(b, buffer, std::vector<uint16_t>(16, nop), 0);
         unmask(b);
         cdblock_add_stop(b, entry_handler);
-        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(cdblock_host_command(b, host_command) == 0);
         CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_clock_cycles(b) == 5 + 5 + 2 + 3);
         CHECK(b.pushed_pc() == buffer + 2);
     }
@@ -648,7 +648,7 @@ void entry_out_of_sleep()
         unmask(b);
         cdblock_add_stop(b, entry_handler);
         CHECK(b.run() == CDBLOCK_EXIT_SLEEP && cdblock_clock_cycles(b) == 3);
-        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(cdblock_host_command(b, host_command) == 0);
         CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == entry_handler);
         CHECK(cdblock_clock_cycles(b) == 3 + 4 + 3 + 9 && b.pushed_pc() == 0x400);
     }
@@ -670,7 +670,7 @@ void budget_ends_in_an_entry()
     const Program p = entry_program({70});
     Board b(p, &clocked);
     unmask(b);
-    CHECK(cdblock_host_command(b, command) == 0);
+    CHECK(cdblock_host_command(b, host_command) == 0);
     uint32_t pc = 0;
     CHECK(cdblock_run_cycles(b, 5, &pc) == CDBLOCK_EXIT_BUDGET && pc == entry_handler);
     CHECK(cdblock_clock_cycles(b) == 13 && cdblock_instructions(b) == 4);
@@ -685,7 +685,7 @@ void state_keeps_the_wait()
     {
         Board b(p, &clocked);
         unmask(b);
-        CHECK(cdblock_host_command(b, command) == 0);
+        CHECK(cdblock_host_command(b, host_command) == 0);
         if (saved_at)
             CHECK(b.run(saved_at) == CDBLOCK_EXIT_BUDGET);
         std::vector<uint8_t> state(cdblock_state_size(b));

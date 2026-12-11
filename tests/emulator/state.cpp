@@ -194,7 +194,7 @@ void shake(const Board &b)
     cdblock_host_clear_flags(b, 0x5555);
     for (uint32_t r = 0x0a000008; r <= 0x0a000016; r += 2)
         b.write(r, 2, b.peek(r, 2) ^ 0x00ff);
-    cdblock_host_command(b, command);
+    cdblock_host_command(b, host_command);
     uint16_t word = 0;
     cdblock_host_response_word(b, 3, &word);
     cdblock_decoder_load(b, junk, 4, 0x0101);
@@ -529,7 +529,7 @@ void machine_after(const Board &b, unsigned i)
     switch (i % 8)
     {
     case 0: // IRQ6
-        cdblock_host_command(b, command);
+        cdblock_host_command(b, host_command);
         break;
     case 1: // IRQ7
         cdblock_decoder_flags(b, 0x10);
@@ -1161,7 +1161,7 @@ void failed_inside()
         cdblock_cpu cpu = b.cpu();
         cpu.sr = 0;
         cpu.vbr = 0x0b000000;
-        CHECK(cdblock_set_cpu(b, &cpu) == 0 && cdblock_host_command(b, command) == 0);
+        CHECK(cdblock_set_cpu(b, &cpu) == 0 && cdblock_host_command(b, host_command) == 0);
         CHECK(b.run(10) == CDBLOCK_EXIT_ERROR && contains(b.error(), "unmapped"));
         CHECK(loads(b, good) && b.run(5) == CDBLOCK_EXIT_BUDGET);
     }
@@ -1218,7 +1218,7 @@ void held_interrupt()
     Board b(p);
     cdblock_add_stop(b, after);
     CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == after);
-    CHECK(cdblock_host_command(b, command) == 0);
+    CHECK(cdblock_host_command(b, host_command) == 0);
     const auto state = saved(b);
     // A new board, and the first one after it has been shaken and reset.
     Board fresh(p);
@@ -1250,7 +1250,7 @@ void woken()
     p.pool();
     p.vector(70, p.loop());
     Board b(p);
-    CHECK(b.run() == CDBLOCK_EXIT_SLEEP && cdblock_host_command(b, command) == 0);
+    CHECK(b.run() == CDBLOCK_EXIT_SLEEP && cdblock_host_command(b, host_command) == 0);
     CHECK(b.run(2) == CDBLOCK_EXIT_BUDGET && b.log(CDBLOCK_LOG_INTERRUPT).size() == 1);
     const auto state = saved(b);
     Board fresh(p);
@@ -1322,7 +1322,7 @@ void address_error_pending()
     // too, and raises no address error of its own.
     CHECK(b.run(1) == CDBLOCK_EXIT_BUDGET && b.cpu().pc == handler);
     Board fresh(p);
-    CHECK(loads(fresh, saved(b)) && cdblock_host_command(fresh, command) == 0);
+    CHECK(loads(fresh, saved(b)) && cdblock_host_command(fresh, host_command) == 0);
     CHECK(fresh.run(2) == CDBLOCK_EXIT_BUDGET && fresh.log(CDBLOCK_LOG_INTERRUPT).size() == 1);
     CHECK(fresh.log(CDBLOCK_LOG_EXCEPTION).empty());
 }

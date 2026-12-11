@@ -14,7 +14,7 @@ void host_registers()
     uint16_t cr[4];
     cdblock_host_response(b, cr);
     CHECK(cr[0] == 0x1111 && cr[3] == 0x4444 && (b.peek(0x0a000004, 2) & 2));
-    cdblock_host_command(b, command);
+    cdblock_host_command(b, host_command);
     CHECK(b.read(0x0a000010, 2) == 0x0100 && (b.peek(0x0a000004, 2) & 1));
     b.write(0x0a000004, 2, 0); // the IRQ6 handler's clear
     CHECK(b.peek(0x0a000004, 2) == 0);

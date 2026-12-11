@@ -1,16 +1,18 @@
 # Verifies each pull request and each push to main in three stages, each starting once the one
 # before it passed:
 #
-#   build-gcc, build-llvm-mingw   The Linux library with GCC. The Windows library and the tests
-#                                 against libc++ with llvm-mingw.
+#   build-gcc, build-llvm-mingw,  The Linux library with GCC. The Windows library and the tests
+#   build-msvc                    against libc++ with llvm-mingw, and against Microsoft's standard
+#                                 library with MSVC.
 #   base-tests                    The tests under the sanitizers, clang-format and clang-tidy. They
 #                                 need no dump.
 #   firmware-tests                make firmware-test on every dump, on a self-hosted runner.
 #
-# The first two stages run in the Dockerfile's image, and by hand as CONTRIBUTING.md's Tests has
-# them. firmware-tests waits, for up to a day, for a runner a maintainer starts for that pull
-# request alone, under the label firmware-tests-pr-N. A push to main skips it. Started by hand on
-# main, the workflow runs it under firmware-tests-main.
+# The first two stages run in the Dockerfile's image, except build-msvc, which uses the Visual
+# Studio on GitHub's Windows runner. They run by hand as CONTRIBUTING.md's Tests has them.
+# firmware-tests waits, for up to a day, for a runner a maintainer starts for that pull request
+# alone, under the label firmware-tests-pr-N. A push to main skips it. Started by hand on main, the
+# workflow runs it under firmware-tests-main.
 
 name: verification
 
@@ -84,8 +86,32 @@ jobs:
       - name: Build
         run: docker run --rm -v "$PWD:/src" --user "$(id -u):$(id -g)" cdblock-build build-cdblock windows
 
+  # The DLL and the tests with the runner's Visual Studio, for x64. The tests are built and do not
+  # run. The cl lines are the ones in the README's Building.
+  build-msvc:
+    runs-on: windows-2025
+    timeout-minutes: 30
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The step ends at the first command that fails, not with the last one's result.
+      - name: Build
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          & "$vs\Common7\Tools\Launch-VsDevShell.ps1" -Arch amd64 -HostArch amd64 -SkipAutomaticLocation
+          $PSNativeCommandUseErrorActionPreference = $true
+          $flags = '/nologo', '/std:c++20', '/permissive-', '/utf-8', '/EHsc', '/W4', '/wd4310', '/WX', '/O2', '/MP', '/D_CRT_SECURE_NO_WARNINGS', '/Iinclude'
+          New-Item -ItemType Directory -Force build\msvc\lib, build\msvc\tests | Out-Null
+          cl $flags /DCDBLOCK_BUILD /LD /Fobuild\msvc\lib\ /Febuild\msvc\cdblock.dll (Get-ChildItem src -Recurse -Filter *.cpp).FullName
+          cl $flags /Fobuild\msvc\tests\ /Febuild\msvc\tests.exe (Get-ChildItem tests\emulator -Filter *.cpp).FullName (Get-ChildItem build\msvc\lib -Filter *.obj).FullName
+
   base-tests:
-    needs: [build-gcc, build-llvm-mingw]
+    needs: [build-gcc, build-llvm-mingw, build-msvc]
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     defaults:
