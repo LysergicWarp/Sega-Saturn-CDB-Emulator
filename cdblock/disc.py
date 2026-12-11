@@ -31,8 +31,19 @@ below. Closed on an empty tray the drive looks for a disc for 3.2 s before it re
 JVC ENR-013A does. What a real drive reports after its tray closes on a disc, and what it obeys
 while the tray is open or empty, is unconfirmed: here a tray closed on a disc reports paused from
 its first link frame.
+
+An Image is a disc read from a cue sheet. Its tracks, pregaps, index marks and lead-out come from
+the sheet and its sectors from the sheet's files, which the drive reads through its sector provider
+as it reaches them, so the image adds nothing to the board or to a saved state. Every frame from
+00:02:00 to the lead-out holds a Q, as on a pressed disc, given through the subcode provider. A
+sheet holds no subcode and no lead-out: the Q follows the sheet, R to W are zeros and the lead-out
+starts where the last file ends. A pregap before track 1 never plays as audio, as no frame before
+the first track does, unconfirmed.
 """
+import bisect
 import hashlib
+import pathlib
+import re
 
 from . import _scripts, binding
 from .host import EFLS, ESEL, PEND, REJECT, RunError
@@ -46,6 +57,7 @@ FIRST = 150             # 00:02:00, the data track's first frame address
 LAST = 449_999          # 99:59:74, the last frame address the drive reaches
 LEAD_OUT = 283_800      # 63:04:00, the latest Sega's disc format standard allows
 DATA_TRACK = 0x41       # the control/ADR byte of a data track: bit 6 data, ADR 1
+AUDIO_TRACK = 0x01      # and of an audio track
 DATA_BIT = 0x40
 PREGAP = 150            # two seconds, a pregap's usual length
 # The disc's Saturn header: the identifier, a third-party maker ID without a company code and a
@@ -95,11 +107,27 @@ def q_symbols(q):
         raise ValueError(f"a Q is ten bytes before its CRC, not {len(q)}")
     crc = 0
     for byte in q:
-        crc ^= byte << 8
-        for _ in range(8):
-            crc = (crc << 1 ^ 0x1021 if crc & 0x8000 else crc << 1) & 0xFFFF
-    bits = q + (crc ^ 0xFFFF).to_bytes(2, "big")
-    return bytes((bits[k // 8] >> (7 - k % 8) & 1) << 6 for k in range(SUBCODE))
+        crc = (crc << 8 & 0xFFFF) ^ _CRC[crc >> 8 ^ byte]
+    return b"".join(map(_BITS.__getitem__, q + (crc ^ 0xFFFF).to_bytes(2, "big")))
+
+
+def _crc(byte):
+    crc = byte << 8
+    for _ in range(8):
+        crc = (crc << 1 ^ 0x1021 if crc & 0x8000 else crc << 1) & 0xFFFF
+    return crc
+
+
+# The Q's CRC, polynomial 1021 from 0, a byte at a time, and each byte as its eight symbols.
+_CRC = [_crc(byte) for byte in range(256)]
+_BITS = [bytes((byte >> (7 - k) & 1) << 6 for k in range(8)) for byte in range(256)]
+_NOT_Q = int.from_bytes(b"\xbf" * SUBCODE, "big")
+
+
+def _with_q(symbols, q):
+    """A sector's symbols with q in bit 6 of each, their other bits kept."""
+    kept = int.from_bytes(symbols, "big") & _NOT_Q
+    return (kept | int.from_bytes(q_symbols(q), "big")).to_bytes(SUBCODE, "big")
 
 
 class SeekAnswers:
@@ -270,31 +298,43 @@ class Disc:
             raise ValueError(f"index {number} at {frame_address} does not follow the order of track {track}'s marks")
         self.indexes[track] = marks
 
+    def _index_q(self, track, number, frame_address):
+        """The Q of the sector at frame_address in track number track, at index number: the
+        track's control/ADR byte, the time from its start and the absolute time."""
+        start, control = self.tracks[track - 1]
+        return (bytes([control, _make.bcd(track), _make.bcd(number)]) + _make.bcd_address(frame_address - start)
+                + b"\0" + _make.bcd_address(frame_address))
+
+    def _pregap_q(self, track, frame_address):
+        """The Q of the sector at frame_address in the pregap of track number track: index 0 and
+        the time left to the track's start. A data track's pregap after an audio track holds the
+        audio track's control/ADR byte up to its last two seconds."""
+        start, control = self.tracks[track - 1]
+        if track > 1 and start - frame_address > PREGAP:
+            before = self.tracks[track - 2][1]
+            if control & DATA_BIT and not before & DATA_BIT:
+                control = before
+        return (bytes([control, _make.bcd(track), 0]) + _make.bcd_address(start - 1 - frame_address)
+                + b"\0" + _make.bcd_address(frame_address))
+
     def subcode(self):
         """Each sector's subcode as the drive takes it: the symbols written, and the Q of the index
         marks and then the pregaps in bit 6."""
         merged = dict(self.subcodes)
 
         def put(frame_address, q):
-            written = merged.get(frame_address, bytes(SUBCODE))
-            merged[frame_address] = bytes(symbol & 0xBF | bit for symbol, bit in zip(written, q_symbols(q)))
+            merged[frame_address] = _with_q(merged.get(frame_address, bytes(SUBCODE)), q)
 
         for track, marks in self.indexes.items():
-            start, control = self.tracks[track - 1]
             ordered = sorted(marks.items())
             for k, (number, first) in enumerate(ordered):
                 last = ordered[k + 1][1] if k + 1 < len(ordered) else self._end(track)
                 for frame_address in range(first, last):
-                    put(frame_address, bytes([control, _make.bcd(track), _make.bcd(number)])
-                        + _make.bcd_address(frame_address - start) + b"\0" + _make.bcd_address(frame_address))
+                    put(frame_address, self._index_q(track, number, frame_address))
         for track, frames in self.pregaps.items():
-            start, control = self.tracks[track - 1]
-            before = self.tracks[track - 2][1]
-            audio_first = control & DATA_BIT and not before & DATA_BIT
+            start = self.tracks[track - 1][0]
             for frame_address in range(start - frames, start):
-                held = before if audio_first and start - frame_address > PREGAP else control
-                put(frame_address, bytes([held, _make.bcd(track), 0]) + _make.bcd_address(start - 1 - frame_address)
-                    + b"\0" + _make.bcd_address(frame_address))
+                put(frame_address, self._pregap_q(track, frame_address))
         return merged
 
     def missing(self, frame_address, count=1):
@@ -314,6 +354,281 @@ class Disc:
         reports seeking until another command, and a read that reaches one loses its place the same
         way. Before the disc goes in, as write."""
         self.states.append((frame_address, count, binding.SECTOR_UNREACHABLE, 0))
+
+
+class SheetError(ValueError):
+    """A cue sheet the harness does not read, named with its line in the message."""
+
+
+# A track type's sector size in its file and its control/ADR byte, and the bits FLAGS adds to it.
+TRACK_TYPES = {"MODE1/2352": (SECTOR, DATA_TRACK), "MODE2/2352": (SECTOR, DATA_TRACK),
+               "MODE1/2048": (DATA, DATA_TRACK), "AUDIO": (SECTOR, AUDIO_TRACK)}
+TRACK_FLAGS = {"PRE": 0x10, "DCP": 0x20, "4CH": 0x80}
+# Commands that change nothing of what the drive reads.
+_PASSED = ("REM", "CATALOG", "ISRC", "TITLE", "PERFORMER", "SONGWRITER", "CDTEXTFILE")
+_WORDS = re.compile(r'"([^"]*)"|(\S+)')
+_TIME = re.compile(r"(\d+):([0-5]\d):([0-6]\d|7[0-4])$")
+
+
+class _File:
+    def __init__(self, line, name, path):
+        self.line, self.name, self.path = line, name, path
+        self.size = self.frames = None      # the sector size of its tracks, and its sectors
+        self.last = -1                      # the time of its last index
+        self.tracks = []
+
+
+class _Track:
+    def __init__(self, line, number, kind):
+        self.line, self.number = line, number
+        self.control = TRACK_TYPES[kind][1]
+        self.pregap = self.postgap = None
+        self.indexes = {}                   # each index's time in the file, in frames
+
+
+def _read_sheet(sheet):
+    """The files of a cue sheet with their tracks, as the sheet states them."""
+    files, tracks = [], []
+    file = track = None
+    line = 0
+
+    def refuse(what, at=None):
+        raise SheetError(f"{sheet.name}, line {at or line}: {what}")
+
+    def time(text):
+        found = _TIME.match(text)
+        if not found:
+            refuse(f"{text} is not a time, MM:SS:FF")
+        return (int(found[1]) * 60 + int(found[2])) * 75 + int(found[3])
+
+    def close(file_too=True):
+        """The checks a track, and a file, wait with until the sheet goes on to the next."""
+        if track is not None and 1 not in track.indexes:
+            refuse(f"track {track.number} has no INDEX 01", track.line)
+        if file_too and file is not None and not file.tracks:
+            refuse(f"{file.name} holds no track", file.line)
+
+    for line, text in enumerate(sheet.read_text(encoding="utf-8-sig", errors="surrogateescape").splitlines(), 1):
+        words = [quoted or plain for quoted, plain in _WORDS.findall(text)]
+        if not words:
+            continue
+        command, given = words[0].upper(), words[1:]
+        if command == "REM" and len(given) > 1 and given[0].upper() == "SESSION" and given[1] not in ("1", "01"):
+            refuse("a second session")
+        if command in _PASSED:
+            continue
+        if command not in ("FILE", "TRACK", "INDEX", "PREGAP", "POSTGAP", "FLAGS"):
+            refuse(f"{command} is no command the harness reads")
+        if command != "FLAGS" and len(given) != (1 if command.endswith("GAP") else 2):
+            refuse(f"{command} takes {'a time' if command.endswith('GAP') else 'two values'}")
+        if command == "FILE":
+            close()
+            if given[1].upper() != "BINARY":
+                refuse(f"a {given[1]} file: only BINARY files are read")
+            path = sheet.parent / given[0]
+            if not path.is_file():
+                refuse(f"{given[0]} is missing")
+            file, track = _File(line, given[0], path), None
+            files.append(file)
+            continue
+        if command == "TRACK":
+            close(False)
+            if file is None:
+                refuse("a TRACK before any FILE")
+            kind = given[1].upper()
+            if kind not in TRACK_TYPES:
+                refuse(f"a {given[1]} track: the track types read are {', '.join(TRACK_TYPES)}")
+            if not given[0].isdigit() or int(given[0]) != len(tracks) + 1 or len(tracks) == 99:
+                refuse(f"track {given[0]} is out of order: track {len(tracks) + 1} of at most 99 comes here")
+            size = TRACK_TYPES[kind][0]
+            if file.size is None:
+                file.size, bytes_held = size, file.path.stat().st_size
+                if bytes_held % size:
+                    refuse(f"{file.name} holds {bytes_held:,} bytes, no multiple of its tracks' {size}-byte sectors",
+                           file.line)
+                file.frames = bytes_held // size
+            elif file.size != size:
+                refuse(f"{file.name} holds tracks of {file.size}-byte and of {size}-byte sectors")
+            track = _Track(line, len(tracks) + 1, kind)
+            file.tracks.append(track)
+            tracks.append(track)
+            continue
+        if track is None:
+            refuse(f"{command} outside a track")
+        if command == "FLAGS":
+            unknown = [flag for flag in given if flag.upper() not in TRACK_FLAGS]
+            if unknown or not given:
+                refuse(f"FLAGS takes {', '.join(TRACK_FLAGS)}, not {' '.join(unknown) or 'nothing'}")
+            for flag in given:
+                track.control |= TRACK_FLAGS[flag.upper()]
+        elif command == "PREGAP":
+            if track.pregap is not None or track.indexes:
+                refuse("a PREGAP comes once, before the track's indexes")
+            track.pregap = time(given[0])
+        elif command == "POSTGAP":
+            if track.postgap is not None or 1 not in track.indexes:
+                refuse("a POSTGAP comes once, after the track's indexes")
+            track.postgap = time(given[0])
+        else:
+            number, at = given[0], time(given[1])
+            if not number.isdigit() or int(number) > 99:
+                refuse(f"an index is 00 to 99, not {number}")
+            number = int(number)
+            if track.postgap is not None or (track.indexes and number <= max(track.indexes)) or (
+                    number > 1 and 1 not in track.indexes):
+                refuse(f"INDEX {number:02} is out of order in track {track.number}")
+            if at >= file.frames:
+                refuse(f"INDEX {number:02} at {given[1]} lies past the end of {file.name}, "
+                       f"which holds {file.frames:,} sectors")
+            if at <= file.last or (file.last < 0 and at):
+                refuse(f"INDEX {number:02} at {given[1]}: the indexes of a file start at 00:00:00 and "
+                       "each lies after the one before it")
+            file.last = track.indexes[number] = at
+    close()
+    if not tracks:
+        raise SheetError(f"{sheet.name}: no track")
+    return files
+
+
+class Image(Disc):
+    """A disc read from a cue sheet, for a known revision as any disc. sheet is the sheet's path,
+    and each of its files lies relative to it. seeks and logo are Disc's, and the ring's sectors lie
+    at every check position as on any disc.
+
+    The sheet's commands: FILE with BINARY, one or more. TRACK of MODE1/2352, MODE2/2352,
+    MODE1/2048 or AUDIO, numbered from 1. INDEX, PREGAP, POSTGAP and FLAGS with PRE, DCP and 4CH.
+    REM, CATALOG, ISRC, TITLE, PERFORMER, SONGWRITER and CDTEXTFILE are passed over. Anything else
+    raises SheetError with the sheet's line: a file that is missing or not BINARY, another track
+    type, tracks out of order, a track without INDEX 01, a file whose tracks differ in sector size
+    or whose size is no multiple of it, an index past its file's end, a second session, and an
+    image that reaches frame address 299,300, where the ring starts.
+
+    - The first file's first sector lies at frame address 150, and each file follows the one
+      before it. A track starts at its INDEX 01, and the lead-out where the last file ends, after
+      the last track's POSTGAP.
+    - The frames from a track's INDEX 00 to its INDEX 01 are its pregap, read from the file. A
+      PREGAP adds frames no file holds before them and moves what follows on by its length, as a
+      POSTGAP does after its track. Those frames read as the drive's own: a mode 1 header, or
+      silence in an audio track.
+    - An INDEX of 2 or more is an index mark, as Disc.index sets one.
+    - Every frame from 150 to the lead-out holds a Q: in a pregap and from an index mark on the Q
+      that Disc.pregap and Disc.index give, elsewhere its track at index 1. The Q of the first
+      track's pregap names track 1 at index 0. Its frames never play as audio, as no frame before
+      the first track does, unconfirmed: whether a real drive plays them is not known.
+    - A sector of 2352 bytes passes as its file holds it, its header unchecked. A sector of a
+      MODE1/2048 track gets the sync pattern, its frame address and mode 1. Its EDC and parity are
+      zeros.
+    - A data track's control/ADR byte is 41 and an audio track's 01. FLAGS adds 10 for PRE, 20 for
+      DCP and 80 for 4CH.
+
+    The drive reads the sectors and the Q through its sector and subcode providers as it reaches
+    them: it sets them as the image goes in, in place of any the board had, and drops them as the
+    image leaves. A state so holds nothing of the image's files, and a board that loads one has no
+    providers until the image goes into its drive. What is written on the disc lies over the
+    image: write, write_audio, missing, unreadable and unreachable as on any disc, and subcode
+    written with write_subcode as on any disc too, whole outside the pregaps and index marks and
+    with their Q in bit 6 inside them. The files are opened to read, never written, and stay open
+    until close."""
+
+    def __init__(self, sheet, rom, seeks=None, logo=_ring.LOGO_COLUMNS):
+        sheet = pathlib.Path(sheet)
+        tracks, pregaps, marks, extents = [], {}, {}, []
+        at = FIRST
+        for file in _read_sheet(sheet):
+            for k, track in enumerate(file.tracks):
+                first = min(track.indexes.values())
+                end = min(file.tracks[k + 1].indexes.values()) if k + 1 < len(file.tracks) else file.frames
+                at += track.pregap or 0
+                extents.append((at, end - first, file.path, first, file.size))
+                start = at + track.indexes[1] - first
+                tracks.append((start, track.control))
+                if track.number > 1 and start > at - (track.pregap or 0):
+                    pregaps[track.number] = start - at + (track.pregap or 0)
+                later = {number: at + time - first for number, time in track.indexes.items() if number > 1}
+                if later:
+                    marks[track.number] = later
+                at += end - first + (track.postgap or 0)
+                if at > _ring.FIRST_POSITION:
+                    raise SheetError(f"{sheet.name}, line {track.line}: track {track.number} reaches frame address "
+                                     f"{_ring.FIRST_POSITION:,}, where disc authentication's ring starts")
+        super().__init__(rom, header=None, tracks=tracks, lead_out=at, seeks=seeks, logo=logo)
+        self.sheet = sheet
+        self.pregaps.update(pregaps)
+        self.indexes.update(marks)
+        # Each run of sectors a file holds: its first frame address, its frames, the file, its
+        # first sector there and the sector size.
+        self._firsts = [first for first, *_ in extents]
+        self._files = {}
+        try:
+            for _, _, path, _, _ in extents:
+                if path not in self._files:
+                    self._files[path] = open(path, "rb")
+        except OSError:
+            self.close()
+            raise
+        self._extents = [(first, frames, self._files[path], sector_at, size)
+                         for first, frames, path, sector_at, size in extents]
+        self.providers()
+
+    def close(self):
+        """Closes the sheet's files. A drive that still holds the image then fails its next read."""
+        for file in self._files.values():
+            file.close()
+
+    def subcode(self):
+        """The symbols written. The Q of the image's frames reaches the drive through the subcode
+        provider."""
+        return dict(self.subcodes)
+
+    def providers(self):
+        """The image's providers, which take what is written on the disc as it is now: the drive
+        calls this as the image goes in, so a write after that does not reach the drive."""
+        self._written = frozenset(self.sectors)
+        self._subcoded = frozenset(self.subcodes)
+        self._starts = [start for start, _ in self.tracks]
+        self._marks = {track: sorted((at, number) for number, at in marks.items())
+                       for track, marks in self.indexes.items()}
+        return self.sector_provider, self.subcode_provider
+
+    def sector_provider(self, frame_address, raw):
+        """The sector the image's files hold at frame_address, None for a sector written over it
+        and where no file holds one."""
+        if frame_address in self._written:
+            return None
+        k = bisect.bisect_right(self._firsts, frame_address) - 1
+        if k < 0:
+            return None
+        first, frames, file, sector_at, size = self._extents[k]
+        if frame_address >= first + frames:
+            return None
+        file.seek((sector_at + frame_address - first) * size)
+        data = file.read(size)
+        return data if size == SECTOR else sector(frame_address, data=data)
+
+    def q(self, frame_address):
+        """The Q of the sector at frame_address, its ten bytes before the CRC, and whether a pregap
+        or an index mark gives it. None before frame address 150 and from the lead-out on, where
+        the image holds none."""
+        if not FIRST <= frame_address < self.lead_out:
+            return None, False
+        # The track holding the frame, 0 before the first track's start.
+        track = bisect.bisect_right(self._starts, frame_address)
+        if track < len(self._starts) and (
+                track == 0 or frame_address >= self._starts[track] - self.pregaps.get(track + 1, 0)):
+            return self._pregap_q(track + 1, frame_address), True
+        marks = self._marks.get(track)
+        k = bisect.bisect_right(marks, (frame_address, 99)) if marks else 0
+        if k:
+            return self._index_q(track, marks[k - 1][1], frame_address), True
+        return self._index_q(track, 1, frame_address), False
+
+    def subcode_provider(self, frame_address, symbols):
+        """The symbols of the sector at frame_address with the image's Q in bit 6, None where the
+        image holds no Q and for subcode written outside the pregaps and index marks."""
+        q, marked = self.q(frame_address)
+        if q is None or (not marked and frame_address in self._subcoded):
+            return None
+        return _with_q(symbols, q)
 
 
 class Drive:
@@ -351,9 +666,18 @@ class Drive:
 
     # What the host sees.
 
+    def _unload(self):
+        """The disc leaves the drive. An image takes its providers along."""
+        if isinstance(self.disc, Image):
+            self.board.drive_disc_sector_provider(None)
+            self.board.drive_disc_subcode_provider(None)
+        self.disc = None
+
     def _load(self, disc):
-        """The drive takes the disc's tracks, sectors, sector states, subcode and seek answers."""
+        """The drive takes the disc's tracks, sectors, sector states, subcode and seek answers, and
+        an image's providers in place of any the board had."""
         board = self.board
+        self._unload()
         board.drive_disc_tracks(disc.tracks, disc.lead_out)
         for frame_address, raw in disc.sectors.items():
             board.drive_disc_sector(frame_address, raw)
@@ -362,6 +686,10 @@ class Drive:
         for frame_address, symbols in disc.subcode().items():
             board.drive_disc_subcode(frame_address, symbols)
         board.drive_disc_ring_provider(disc.seeks)
+        if isinstance(disc, Image):
+            sectors, subcode = disc.providers()
+            board.drive_disc_sector_provider(sectors)
+            board.drive_disc_subcode_provider(subcode)
         self.disc = disc
 
     def _status(self, code, name, mark, start, tray=False):
@@ -374,7 +702,8 @@ class Drive:
     def insert(self, disc):
         """The disc goes into the drive, which starts paused at frame address 150 whatever the
         tracks. The SH-1 reads the TOC and seeks to the first frame address, and the step ends once
-        the status in CR1 is pause, as a Saturn reads it whenever the SH-1 idles."""
+        the status in CR1 is pause, as a Saturn reads it whenever the SH-1 idles. The drive is
+        selected anew, which drops the providers the board had."""
         self._ready("insert", False)
         board = self.board
         mark, start = board.log_count(), board.instructions
@@ -393,10 +722,12 @@ class Drive:
 
     def change(self, disc):
         """With the tray open, disc takes the place of what is in it, None for an empty tray. The
-        drive keeps its sector and subcode providers, and its seek answers are the new disc's."""
+        drive keeps the sector and subcode providers the board was given, and its seek answers are
+        the new disc's. An Image that leaves takes its providers along, and one that goes in sets
+        its own."""
         self._ready("change", False)
         self.board.drive_disc_present(False)
-        self.disc = None
+        self._unload()
         if disc is not None:
             self._load(disc)
             self.board.drive_disc_present(True)

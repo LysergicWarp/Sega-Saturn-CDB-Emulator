@@ -1,22 +1,27 @@
 """python -m cdblock: runs a CD-block firmware dump, with card code, on the emulator.
 
 usage:
-  python -m cdblock --firmware DUMP [--extension CODE | --card ROM] [--trace FILE] [SCENARIO]
+  python -m cdblock --firmware DUMP [--extension CODE | --card ROM] [--disc SHEET] [--trace FILE] [SCENARIO]
 
 DUMP is a 64 KB CD-block ROM dump, any revision. CODE is extension code as .s, assembled with the
 binutils CDBLOCK_BINUTILS names, the first of sh-elf- and sh2eb-elf- on PATH or the Dockerfile's in
 build/binutils/, as .elf, or as a plain .bin, and payload.py encodes it into a card ROM. ROM is a card ROM already encoded, a known
-card's included, loaded unchanged.
+card's included, loaded unchanged. SHEET is a cue sheet, read as cdblock.disc.Image reads one: the
+disc put in the drive after the boot, for a known revision.
 
 A dump of one of the four known revisions, CDB104, CDB105, CDB106 and YGR022, named by its SHA-1,
 runs with the strict checks and its profile. Any other dump runs lenient.
 
 Without a scenario the run boots the firmware and, with card code, loads it through E0 subcode 1,
-turns it on with 93 and asks 01 for the MPEG version it set. A scenario is a Python file run with
-the booted board: host, board, extension and profile are defined for it.
+turns it on with 93 and asks 01 for the MPEG version it set. With a disc it first runs disc
+authentication, E0 subcode 0 into partition 5, and prints E1's result: the firmware rejects E0
+while a card is on, and an accepted disc clears a card's code. A scenario is a Python file
+run with the booted board: host, board, extension, profile and drive are defined for it, drive the
+cdblock.disc.Drive with the disc in it, or None without a disc.
 
 The run prints a transcript: each step's command words and answer, the interrupt flags the SH-1
-set, the words and sectors moved and the instructions it took. It exits with 1 when a step fails.
+set, the words and sectors moved and the instructions it took. It exits with 1 when a step fails,
+and with 0 whatever the result disc authentication ends with.
 """
 import argparse
 import hashlib
@@ -27,10 +32,16 @@ import sys
 from . import binding, cdb104, cdb105, cdb106, strict, ygr022
 from . import extension as extensions
 from .board import Board, EmulatorError
+from .disc import Drive, Image, NotSupported, SheetError
 from .host import Host, RunError, flag_names, words
 
 # The known revisions, by SHA-1.
 PROFILES = {profile.SHA1: profile for profile in (cdb104, cdb105, cdb106, ygr022)}
+# The partition disc authentication reads into, and what the low byte of E1's result says.
+CHECK_PARTITION = 5
+CHECK_RESULTS = {0: "the drive was not ready, or the check ended before a Saturn header was found",
+                 1: "the first track is not a data track", 2: "no Saturn header",
+                 3: "a seek check or the sector checks failed", 4: "accepted"}
 
 
 def transcript(host, out):
@@ -55,12 +66,19 @@ def default_run(host, extension):
     return f"card code loaded and on, MPEG version {info['mpeg']}"
 
 
+def check_disc(drive):
+    """Disc authentication on the disc in drive, as a part of the result line."""
+    result = drive.authenticate(CHECK_PARTITION) & 0xFF
+    return f"disc authentication result {result} ({CHECK_RESULTS.get(result, 'unknown')})"
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m cdblock", description=__doc__.split("\n")[0])
     parser.add_argument("--firmware", required=True, type=pathlib.Path, help="the CD-block ROM dump")
     code = parser.add_mutually_exclusive_group()
     code.add_argument("--extension", type=pathlib.Path, help="extension code: .s, .elf or .bin")
     code.add_argument("--card", type=pathlib.Path, help="a card ROM already encoded")
+    parser.add_argument("--disc", type=pathlib.Path, help="a cue sheet: the disc put in the drive after the boot")
     parser.add_argument("--trace", type=pathlib.Path, help="write every instruction to this file")
     parser.add_argument("scenario", nargs="?", type=pathlib.Path)
     args = parser.parse_args(argv)
@@ -72,7 +90,8 @@ def main(argv=None):
             raise extensions.ExtensionError(f"{args.firmware.name} is {len(rom)} bytes, a CD-block ROM is 65536")
         extension = (extensions.from_code(args.extension) if args.extension
                      else extensions.from_card(args.card) if args.card else None)
-    except (OSError, extensions.ExtensionError) as error:
+        disc = Image(args.disc, rom) if args.disc else None
+    except (OSError, extensions.ExtensionError, SheetError, NotSupported) as error:
         print(f"cdblock: {error}", file=sys.stderr)
         return 2
     try:
@@ -80,6 +99,8 @@ def main(argv=None):
     except OSError as error:
         print(f"cdblock: the emulator library {binding.library_path()} did not load: build it with make, or "
               f"name one with CDBLOCK_LIB ({error})", file=sys.stderr)
+        if disc:
+            disc.close()
         return 2
 
     sha1 = hashlib.sha1(rom).hexdigest()
@@ -88,6 +109,9 @@ def main(argv=None):
     print(f"firmware  {args.firmware.name}, SHA-1 {sha1}, {name}", file=out)
     if extension:
         print(f"card      {extension.name}, {len(extension.code):#x} bytes of code, version byte {extension.code[0]}", file=out)
+    if disc:
+        print(f"disc      {args.disc.name}, {len(disc.tracks)} tracks, the lead-out at frame address "
+              f"{disc.lead_out:,}", file=out)
 
     board = Board(rom, card_rom=extension.card if extension else None, flags=binding.DEVICE_TIMING | binding.CLOCK,
                   lib=lib)
@@ -99,20 +123,27 @@ def main(argv=None):
     if args.trace:
         board.trace_open(args.trace)
     host = Host(board, idle=getattr(profile, "IDLE", None))
-    status = 0
+    status, drive = 0, None
     try:
         host.boot()
+        if disc:
+            drive = Drive(host)
+            drive.insert(disc)
         if args.scenario:
             runpy.run_path(str(args.scenario), init_globals={
-                "host": host, "board": board, "extension": extension, "profile": profile})
+                "host": host, "board": board, "extension": extension, "profile": profile, "drive": drive})
             result = f"{args.scenario.name} done"
         else:
-            result = default_run(host, extension)
+            # The disc first: the firmware rejects E0 while a card is on.
+            checked = f"{check_disc(drive)}, " if drive else ""
+            result = checked + default_run(host, extension)
     except (RunError, EmulatorError, AssertionError) as error:
         result = f"failed: {error}"
         status = 1
     finally:
         board.trace_close()
+        if disc:
+            disc.close()
     print(file=out)
     transcript(host, out)
     violations = board.log(binding.LOG_VIOLATION)
