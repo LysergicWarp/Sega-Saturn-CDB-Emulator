@@ -37,7 +37,7 @@ On CDB105, strict with no card, each case on a copy of one booted board:
 """
 from cdblock import binding, strict
 from cdblock.disc import (AUDIO_TRACK, DATA, DATA_TRACK, FIRST, IDENTIFIER, MAKER, PREGAP, PRODUCT, SECTOR, SUBCODE,
-                          Disc, Drive, Image, SheetError, q_symbols, sector)
+                          Disc, Drive, Image, SheetError, sector)
 from cdblock.host import DRDY, EFLS, PEND, REJECT, Host, RunError
 
 from .common import PROFILES, EmulatorError, Suite, board
@@ -137,7 +137,7 @@ def put(folder, name, text, **files):
     for file, data in files.items():
         (folder / file.replace("_", ".")).write_bytes(data)
     path = folder / name
-    path.write_text(text)
+    path.write_text(text, encoding="utf-8")
     return path
 
 
@@ -211,11 +211,11 @@ def check_layout(suite, rom, folder):
 
 
 def flags_sheet():
-    """A data track with DCP on the volume, then audio tracks with PRE, with DCP and with 4CH and
-    PRE, ten frames each."""
+    """A data track with DCP on the volume, then audio tracks with PRE, with DCP and SCMS, which
+    adds nothing, and with 4CH and PRE, ten frames each."""
     return ('FILE "volume.iso" BINARY\n' + track(1, "MODE1/2048", "FLAGS DCP", "INDEX 01 00:00:00")
             + 'FILE "flags.bin" BINARY\n' + track(2, "AUDIO", "FLAGS PRE", "INDEX 01 00:00:00")
-            + track(3, "AUDIO", "FLAGS DCP", "INDEX 01 00:00:10")
+            + track(3, "AUDIO", "FLAGS DCP SCMS", "INDEX 01 00:00:10")
             + track(4, "AUDIO", "FLAGS 4CH PRE", "INDEX 01 00:00:20"))
 
 
@@ -251,6 +251,27 @@ def modeled_q(image, frame_address):
     return bytes([control, bcd(number), bcd(index)]) + bcd_msf(relative) + b"\0" + bcd_msf(frame_address)
 
 
+def modeled_symbols(q):
+    """A sector's symbols as a disc holds q: its ten bytes and their CRC, polynomial 1021 from 0 a
+    bit at a time and inverted, in bit 6 of a symbol each, the other bits 0."""
+    crc = 0
+    for byte in q:
+        for bit in range(7, -1, -1):
+            crc = (crc << 1 ^ (0x1021 if (crc >> 15 ^ byte >> bit) & 1 else 0)) & 0xFFFF
+    return bytes((byte >> bit & 1) << 6 for byte in q + (crc ^ 0xFFFF).to_bytes(2, "big") for bit in range(7, -1, -1))
+
+
+def q_of(image, frame_address):
+    """The Q the subcode provider gives a frame, empty where it gives none."""
+    symbols = image.subcode_provider(frame_address, bytes(SUBCODE))
+    return b"" if symbols is None else q_bytes(symbols)
+
+
+def data_of(image, frame_address):
+    """The data the sector provider gives a frame as a mode 1 sector, empty where it gives none."""
+    return (image.sector_provider(frame_address, bytes(SECTOR)) or b"")[16:16 + DATA]
+
+
 def check_q(suite, rom, folder):
     """Pregaps and the Q of every frame, as the subcode provider gives it."""
     case = suite.case("pregaps and the Q")
@@ -264,10 +285,10 @@ def check_q(suite, rom, folder):
     case.equal([with_index.lead_out, with_pregap.lead_out, without.lead_out], [second + 150, second + 150, second],
                "the lead-outs")
     for image, what in ((with_index, "INDEX 00"), (with_pregap, "PREGAP")):
-        q = b"".join(q_bytes(image.subcode_provider(frame, bytes(SUBCODE))) for frame in (second - PREGAP, second - 1))
+        q = b"".join(q_of(image, frame) for frame in (second - PREGAP, second - 1))
         case.equal(q.hex(" "), "01 02 00 00 01 74 00 00 02 64 01 02 00 00 00 00 00 00 04 63",
                    f"the Q of the pregap from {what}, its first and last frame")
-        case.equal(q_bytes(image.subcode_provider(second, bytes(SUBCODE))).hex(" "), "01 02 01 00 00 00 00 00 04 64",
+        case.equal(q_of(image, second).hex(" "), "01 02 01 00 00 00 00 00 04 64",
                    f"the Q at INDEX 01 after the pregap from {what}")
     gap = (folder / "gap.bin").read_bytes()
     case.check(all(with_index.sector_provider(second - PREGAP + n, bytes(SECTOR)) == gap[n * SECTOR:(n + 1) * SECTOR]
@@ -280,17 +301,14 @@ def check_q(suite, rom, folder):
     for image, what in ((with_index, "INDEX 00"), (with_pregap, "PREGAP"), (without, "no pregap")):
         wrong = []
         for frame in range(FIRST, image.lead_out):
-            symbols = image.subcode_provider(frame, bytes(SUBCODE))
-            q = q_bytes(symbols)
-            if symbols != q_symbols(q) or q != modeled_q(image, frame):
+            if image.subcode_provider(frame, bytes(SUBCODE)) != modeled_symbols(modeled_q(image, frame)):
                 wrong.append(frame)
         case.check(not wrong, f"{what}: the Q of {len(wrong)} frames differs from the sheet's, the first {wrong[:3]}")
         case.check(image.subcode_provider(FIRST - 1, bytes(SUBCODE)) is None
                    and image.subcode_provider(image.lead_out, bytes(SUBCODE)) is None,
                    f"{what}: a Q outside 150 to the lead-out")
     third = second + 100
-    case.equal([q_bytes(with_index.subcode_provider(frame, bytes(SUBCODE)))[:3].hex() for frame in
-                (third - 1, third, third + 19, third + 20, third + 49)],
+    case.equal([q_of(with_index, frame)[:3].hex() for frame in (third - 1, third, third + 19, third + 20, third + 49)],
                ["010201", "010301", "010301", "010302", "010302"], "the track and index around an index mark")
 
     # Subcode written over the image: whole at index 1, and with the image's Q in bit 6 in a pregap.
@@ -300,7 +318,7 @@ def check_q(suite, rom, folder):
     with_index.providers()
     case.check(with_index.subcode_provider(second + 5, written) is None, "subcode written at index 1 was changed")
     merged = with_index.subcode_provider(second - 5, bytes([0xBF]) * SUBCODE)
-    case.check(merged == bytes(symbol | 0xBF for symbol in q_symbols(modeled_q(with_index, second - 5))),
+    case.check(merged == bytes(symbol | 0xBF for symbol in modeled_symbols(modeled_q(with_index, second - 5))),
                "subcode written in a pregap: not its bits with the pregap's Q in bit 6")
     for image in (with_index, with_pregap, without):
         image.close()
@@ -315,14 +333,12 @@ def check_q(suite, rom, folder):
                "the track and lead-out with a PREGAP of the first track")
     case.equal([by_index.tracks, by_index.lead_out], [[(FIRST + 10, DATA_TRACK)], FIRST + VOLUME_SECTORS],
                "the track and lead-out with INDEX 00 in the first track")
-    q = b"".join(q_bytes(by_pregap.subcode_provider(frame, bytes(SUBCODE))) for frame in (FIRST, FIRST + PREGAP - 1))
+    q = b"".join(q_of(by_pregap, frame) for frame in (FIRST, FIRST + PREGAP - 1))
     case.equal(q.hex(" "), "41 01 00 00 01 74 00 00 02 00 41 01 00 00 00 00 00 00 03 74",
                "the Q of the first track's pregap, its first and last frame")
-    case.check(by_pregap.sector_provider(FIRST, bytes(SECTOR)) is None
-               and by_pregap.sector_provider(FIRST + PREGAP, bytes(SECTOR))[16:16 + DATA] == data[:DATA],
+    case.check(by_pregap.sector_provider(FIRST, bytes(SECTOR)) is None and data_of(by_pregap, FIRST + PREGAP) == data[:DATA],
                "the first track's PREGAP: a frame of it from the file, or the track's first not")
-    case.check(by_index.sector_provider(FIRST, bytes(SECTOR))[16:16 + DATA] == data[:DATA]
-               and q_bytes(by_index.subcode_provider(FIRST + 9, bytes(SUBCODE)))[:6].hex() == "410100000000",
+    case.check(data_of(by_index, FIRST) == data[:DATA] and q_of(by_index, FIRST + 9)[:6].hex() == "410100000000",
                "the first track's INDEX 00: its frames not from the file, or not index 0")
     by_pregap.close()
     by_index.close()
@@ -362,7 +378,10 @@ def check_refusals(suite, rom, folder):
         ("an index outside a track", data + "INDEX 01 00:00:00\n", 2, "INDEX outside a track"),
         ("a track before any file", track(1, "AUDIO", "INDEX 01 00:00:00"), 1, "before any FILE"),
         ("a file without a track", one + audio, 4, "audio.bin holds no track"),
-        ("a flag that is none", data + track(1, "MODE1/2048", "FLAGS SCMS", "INDEX 01 00:00:00"), 3, "FLAGS takes"),
+        ("a flag that is none", data + track(1, "MODE1/2048", "FLAGS DCP COPY", "INDEX 01 00:00:00"), 3,
+         "FLAGS takes PRE, DCP, 4CH, SCMS, not COPY"),
+        # A digit that is no number as a sheet writes one.
+        ("a track number that is none", data + "  TRACK ² MODE1/2048\n", 2, "out of order"),
         ("a PREGAP after the indexes", data + track(1, "MODE1/2048", "INDEX 01 00:00:00", "PREGAP 00:02:00"), 4,
          "PREGAP comes once"),
     ]
@@ -682,7 +701,7 @@ def check_cli(suite, dumps, folder):
     case = suite.case("command line")
     firmware, sheet = dumps.roms["cdb105"], folder / "volume.cue"
     status, text, _ = cli_status(["--firmware", firmware, "--disc", sheet])
-    case.check(status == 0 and "disc      volume.cue, 1 tracks" in text
+    case.check(status == 0 and "disc      volume.cue, 1 track, the lead-out" in text
                and "disc authentication result 4 (accepted), firmware ready" in text,
                f"an image: {status}, {text.strip()[-300:]}")
     status, text, _ = cli_status(["--firmware", firmware, "--disc", folder / "overlay.cue"])

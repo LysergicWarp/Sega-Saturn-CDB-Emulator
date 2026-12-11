@@ -110,7 +110,8 @@ def main(argv=None):
     if extension:
         print(f"card      {extension.name}, {len(extension.code):#x} bytes of code, version byte {extension.code[0]}", file=out)
     if disc:
-        print(f"disc      {args.disc.name}, {len(disc.tracks)} tracks, the lead-out at frame address "
+        tracks = len(disc.tracks)
+        print(f"disc      {args.disc.name}, {tracks} track{'s' if tracks > 1 else ''}, the lead-out at frame address "
               f"{disc.lead_out:,}", file=out)
 
     board = Board(rom, card_rom=extension.card if extension else None, flags=binding.DEVICE_TIMING | binding.CLOCK,

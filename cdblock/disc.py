@@ -360,10 +360,11 @@ class SheetError(ValueError):
     """A cue sheet the harness does not read, named with its line in the message."""
 
 
-# A track type's sector size in its file and its control/ADR byte, and the bits FLAGS adds to it.
+# A track type's sector size in its file and its control/ADR byte, and the bits FLAGS adds to it:
+# none for SCMS.
 TRACK_TYPES = {"MODE1/2352": (SECTOR, DATA_TRACK), "MODE2/2352": (SECTOR, DATA_TRACK),
                "MODE1/2048": (DATA, DATA_TRACK), "AUDIO": (SECTOR, AUDIO_TRACK)}
-TRACK_FLAGS = {"PRE": 0x10, "DCP": 0x20, "4CH": 0x80}
+TRACK_FLAGS = {"PRE": 0x10, "DCP": 0x20, "4CH": 0x80, "SCMS": 0}
 # Commands that change nothing of what the drive reads.
 _PASSED = ("REM", "CATALOG", "ISRC", "TITLE", "PERFORMER", "SONGWRITER", "CDTEXTFILE")
 _WORDS = re.compile(r'"([^"]*)"|(\S+)')
@@ -400,6 +401,10 @@ def _read_sheet(sheet):
         if not found:
             refuse(f"{text} is not a time, MM:SS:FF")
         return (int(found[1]) * 60 + int(found[2])) * 75 + int(found[3])
+
+    def digits(text):
+        """Whether text is a number as a sheet writes one: isdigit alone takes digits int does not."""
+        return text.isascii() and text.isdigit()
 
     def close(file_too=True):
         """The checks a track, and a file, wait with until the sheet goes on to the next."""
@@ -438,7 +443,7 @@ def _read_sheet(sheet):
             kind = given[1].upper()
             if kind not in TRACK_TYPES:
                 refuse(f"a {given[1]} track: the track types read are {', '.join(TRACK_TYPES)}")
-            if not given[0].isdigit() or int(given[0]) != len(tracks) + 1 or len(tracks) == 99:
+            if not digits(given[0]) or int(given[0]) != len(tracks) + 1 or len(tracks) == 99:
                 refuse(f"track {given[0]} is out of order: track {len(tracks) + 1} of at most 99 comes here")
             size = TRACK_TYPES[kind][0]
             if file.size is None:
@@ -470,10 +475,10 @@ def _read_sheet(sheet):
                 refuse("a POSTGAP comes once, after the track's indexes")
             track.postgap = time(given[0])
         else:
-            number, at = given[0], time(given[1])
-            if not number.isdigit() or int(number) > 99:
-                refuse(f"an index is 00 to 99, not {number}")
-            number = int(number)
+            at = time(given[1])
+            if not digits(given[0]) or int(given[0]) > 99:
+                refuse(f"an index is 00 to 99, not {given[0]}")
+            number = int(given[0])
             if track.postgap is not None or (track.indexes and number <= max(track.indexes)) or (
                     number > 1 and 1 not in track.indexes):
                 refuse(f"INDEX {number:02} is out of order in track {track.number}")
@@ -492,16 +497,20 @@ def _read_sheet(sheet):
 
 class Image(Disc):
     """A disc read from a cue sheet, for a known revision as any disc. sheet is the sheet's path,
-    and each of its files lies relative to it. seeks and logo are Disc's, and the ring's sectors lie
-    at every check position as on any disc.
+    and each of its files lies relative to it, an absolute path as it is. seeks and logo are Disc's,
+    and the ring's sectors lie at every check position as on any disc.
 
     The sheet's commands: FILE with BINARY, one or more. TRACK of MODE1/2352, MODE2/2352,
-    MODE1/2048 or AUDIO, numbered from 1. INDEX, PREGAP, POSTGAP and FLAGS with PRE, DCP and 4CH.
-    REM, CATALOG, ISRC, TITLE, PERFORMER, SONGWRITER and CDTEXTFILE are passed over. Anything else
-    raises SheetError with the sheet's line: a file that is missing or not BINARY, another track
-    type, tracks out of order, a track without INDEX 01, a file whose tracks differ in sector size
-    or whose size is no multiple of it, an index past its file's end, a second session, and an
-    image that reaches frame address 299,300, where the ring starts.
+    MODE1/2048 or AUDIO, numbered from 1. INDEX, PREGAP, POSTGAP and FLAGS with PRE, DCP, 4CH and
+    SCMS. REM, CATALOG, ISRC, TITLE, PERFORMER, SONGWRITER and CDTEXTFILE are passed over. Anything
+    else raises SheetError with the sheet's name and line: a file that is missing, not BINARY or
+    without a track, another track type or command, a command with another count of values, a
+    time that is none, tracks out of order or more than 99, a track without INDEX 01, a command
+    of a track outside one, a PREGAP or POSTGAP that is repeated or out of place, another flag, a
+    file whose tracks differ in sector size or whose size is no multiple of it, indexes out of
+    order, over 99 or past their file's end, a file whose first index is not at 00:00:00, a second
+    session, and an image that reaches frame address 299,300, where the ring starts. A sheet
+    without a track is refused by its name alone.
 
     - The first file's first sector lies at frame address 150, and each file follows the one
       before it. A track starts at its INDEX 01, and the lead-out where the last file ends, after
@@ -519,7 +528,7 @@ class Image(Disc):
       MODE1/2048 track gets the sync pattern, its frame address and mode 1. Its EDC and parity are
       zeros.
     - A data track's control/ADR byte is 41 and an audio track's 01. FLAGS adds 10 for PRE, 20 for
-      DCP and 80 for 4CH.
+      DCP and 80 for 4CH, and nothing for SCMS.
 
     The drive reads the sectors and the Q through its sector and subcode providers as it reaches
     them: it sets them as the image goes in, in place of any the board had, and drops them as the

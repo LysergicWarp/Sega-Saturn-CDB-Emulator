@@ -1160,10 +1160,10 @@ drive.insert(Image("game.cue", rom))
   tracks, pregaps, index marks and lead-out come from the sheet, and its Saturn header is the
   image's own. Disc authentication's ring lies at every check position, built from the dump's
   tables, and `seeks` and `logo` work as on any disc.
-- The sheet's commands: `FILE` with `BINARY`, one or more, each path relative to the sheet. `TRACK`
-  of `MODE1/2352`, `MODE2/2352`, `MODE1/2048` or `AUDIO`, numbered from 1. `INDEX`, `PREGAP`,
-  `POSTGAP` and `FLAGS`. `REM`, `CATALOG`, `ISRC`, `TITLE`, `PERFORMER`, `SONGWRITER` and
-  `CDTEXTFILE` are passed over.
+- The sheet's commands: `FILE` with `BINARY`, one or more, each path relative to the sheet and an
+  absolute one as it is. `TRACK` of `MODE1/2352`, `MODE2/2352`, `MODE1/2048` or `AUDIO`, numbered
+  from 1. `INDEX`, `PREGAP`, `POSTGAP` and `FLAGS`. `REM`, `CATALOG`, `ISRC`, `TITLE`, `PERFORMER`,
+  `SONGWRITER` and `CDTEXTFILE` are passed over.
 - The first file's first sector is frame address 150, and each file follows the one before it. A
   track starts at its `INDEX 01`, and the lead-out where the last file ends, after the last track's
   `POSTGAP`. A sheet holds no lead-out, so where the imaged disc's started is not known.
@@ -1179,8 +1179,11 @@ drive.insert(Image("game.cue", rom))
 - A pregap of the first track holds the Q of track 1 at index 0. Its frames never play as audio,
   as no frame before the first track does in the disc drive. Unconfirmed: whether a real drive
   plays them.
+- A `PREGAP` of the first track moves its file on from frame address 150, as any `PREGAP` does.
+  With `PREGAP 00:02:00` there a disc's Saturn header lies at frame address 300, not 150, and disc
+  authentication ends with result 2.
 - A data track's control/ADR byte is `41` and an audio track's `01`. `FLAGS` adds `10` for `PRE`,
-  `20` for `DCP` and `80` for `4CH`.
+  `20` for `DCP` and `80` for `4CH`, and nothing for `SCMS`.
 - A sector of 2352 bytes passes as the file holds it, its header unchecked. A `MODE1/2048` sector
   gets the sync pattern, its frame address in BCD and mode 1. Its EDC and parity are zeros.
 - The sectors and the Q reach the drive through its sector and subcode providers as it reaches
@@ -1191,11 +1194,22 @@ drive.insert(Image("game.cue", rom))
   `missing`, `unreadable` and `unreachable` work as on any disc. Subcode written outside the
   pregaps and index marks stays whole, and inside them takes their Q in bit 6.
 - The files are opened to read, never written, and stay open until the image's `close`.
-- `SheetError` refuses a sheet, with the sheet's name and line in the message: a file that is
-  missing, another file type, another track type or command, tracks out of order, a track without
-  `INDEX 01`, a file whose tracks differ in sector size or whose size is no multiple of it, indexes
-  out of order or past their file's end, a file whose first index is not at `00:00:00`, a second
-  session, and an image that reaches frame address 299,300, where the ring starts.
+- `SheetError` refuses a sheet, with the sheet's name and line in the message:
+  - a file that is missing or holds no track, and another file type
+  - another track type or command, a command with another count of values, and a time that is
+    not `MM:SS:FF`
+  - tracks out of order or more than 99, a `TRACK` before any `FILE`, and a track without
+    `INDEX 01`
+  - an `INDEX`, `PREGAP`, `POSTGAP` or `FLAGS` outside a track
+  - a `PREGAP` that is repeated or comes after the track's indexes, and a `POSTGAP` that is
+    repeated or comes before its `INDEX 01`
+  - a `FLAGS` without a flag or with one other than `PRE`, `DCP`, `4CH` and `SCMS`
+  - a file whose tracks differ in sector size or whose size is no multiple of it
+  - indexes out of order, over 99 or past their file's end, and a file whose first index is not
+    at `00:00:00`
+  - a second session
+  - an image that reaches frame address 299,300, where the ring starts
+  - a sheet without a track, by the sheet's name alone
 - A second session, other image formats, subcode files and the lead-in's own Q are not read.
 
 [`payload.py`](scripts/payload/payload.py) encodes and decodes extension payloads and card ROMs.
