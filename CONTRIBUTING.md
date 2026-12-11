@@ -39,7 +39,7 @@ review. A first pull request's checks run once a maintainer approves them.
 - `make format` changes nothing (clang-format 23).
 - clang-tidy reports nothing, with the command in the README's
   [Building](README.md#building).
-- The image's build of `libcdblock.so` and `cdblock.dll`.
+- The image's build of `libcdblock.so` and `cdblock.dll`, and of the tests against libc++.
 
 `make firmware-test` needs the dumps, so it runs on your machine, with the CDB105 dump in `dumps/`
 ([dumps/README.md](dumps/README.md)). The dumps are not in the repository and never go into it.

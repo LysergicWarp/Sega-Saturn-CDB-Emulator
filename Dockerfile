@@ -6,9 +6,14 @@
 # library. Each library builds in its own copy of the sources, so neither's objects reach build/,
 # where a native make keeps its own.
 #
+# The Windows build compiles and links the tests in tests/emulator/ too, against llvm-mingw's
+# libc++, so code that builds with GCC's libstdc++ alone fails here. They do not run, and stay out
+# of build/.
+#
 #   docker build -t cdblock-build .
 #   docker run --rm -v "$PWD:/src" --user "$(id -u):$(id -g)" cdblock-build   # Linux
 #   docker run --rm -v "${PWD}:/src" cdblock-build                            # Windows, PowerShell
+#   docker run --rm -v "${PWD}:/src" cdblock-build build-cdblock windows      # one platform alone
 
 FROM gcc:14@sha256:1ea81e094f614fd2ed066316651dbac8eecb4d36add2ddd8a26151374c85c52c
 
@@ -49,17 +54,30 @@ EOF
 
 COPY --chmod=755 <<"EOF" /usr/local/bin/build-cdblock
 #!/bin/sh
+# build-cdblock [linux] [windows], both when none is named.
 set -e
-for platform in linux windows; do
+mkdir -p build/binutils
+for platform in ${*:-linux windows}; do
     rm -rf /tmp/$platform
     mkdir /tmp/$platform
     cp -r Makefile include src /tmp/$platform
+    case $platform in
+    linux)
+        make -C /tmp/linux -j"$(nproc)" build/libcdblock.so LDFLAGS="-static-libstdc++ -static-libgcc"
+        cp /tmp/linux/build/libcdblock.so build/ ;;
+    windows)
+        # The tests link the library's release objects, built once for both.
+        mkdir /tmp/windows/tests
+        cp -r tests/emulator /tmp/windows/tests
+        make -C /tmp/windows -j"$(nproc)" build/cdblock.dll build/tests.exe OS=Windows_NT \
+            CXX=x86_64-w64-mingw32-clang++ SANITIZE=0
+        cp /tmp/windows/build/cdblock.dll build/ ;;
+    *)
+        echo "build-cdblock: no platform $platform, only linux and windows" >&2
+        exit 1 ;;
+    esac
+    cp -r /opt/binutils/$platform build/binutils/
 done
-make -C /tmp/linux -j"$(nproc)" build/libcdblock.so LDFLAGS="-static-libstdc++ -static-libgcc"
-make -C /tmp/windows -j"$(nproc)" build/cdblock.dll OS=Windows_NT CXX=x86_64-w64-mingw32-clang++
-mkdir -p build/binutils
-cp /tmp/linux/build/libcdblock.so /tmp/windows/build/cdblock.dll build/
-cp -r /opt/binutils/linux /opt/binutils/windows build/binutils/
 EOF
 
 WORKDIR /src

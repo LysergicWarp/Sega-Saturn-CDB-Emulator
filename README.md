@@ -1036,6 +1036,10 @@ docker run --rm -v "$PWD:/src" --user "$(id -u):$(id -g)" cdblock-build   # Linu
 docker run --rm -v "${PWD}:/src" cdblock-build                            # Windows, PowerShell
 ```
 
+The Windows build compiles and links the tests in `tests/emulator/` too, against llvm-mingw's
+libc++, so code that builds with GCC's libstdc++ alone fails there. They do not run in the image.
+`build-cdblock linux` or `build-cdblock windows` after the image's name builds one platform.
+
 The image has clang-format too, so a `make format` needs no local copy:
 
 ```
