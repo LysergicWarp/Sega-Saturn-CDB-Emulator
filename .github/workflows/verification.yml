@@ -1,0 +1,168 @@
+# Verifies each pull request and each push to main in three stages, each starting once the one
+# before it passed:
+#
+#   build-gcc, build-llvm-mingw   The Linux library with GCC. The Windows library and the tests
+#                                 against libc++ with llvm-mingw.
+#   base-tests                    The tests under the sanitizers, clang-format and clang-tidy. They
+#                                 need no dump.
+#   firmware-tests                make firmware-test on every dump, on a self-hosted runner.
+#
+# The first two stages run in the Dockerfile's image, and by hand as CONTRIBUTING.md's Tests has
+# them. firmware-tests waits, for up to a day, for a runner a maintainer starts for that pull
+# request alone, under the label firmware-tests-pr-N. A push to main skips it. Started by hand on
+# main, the workflow runs it under firmware-tests-main.
+
+name: verification
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# A push to a pull request cancels its older run, waiting for a runner or not. Every other run has
+# a group of its own, so none waits behind another and none is dropped.
+concurrency:
+  group: verification-${{ github.event_name == 'pull_request' && github.ref || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  build-gcc:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The layers are kept in the Actions cache, so binutils builds again when the Dockerfile
+      # changes or the cache has gone a week unused. A cache that fails to save makes the next run
+      # slower, not this one red. This job alone saves it.
+      - name: Image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: cdblock-build
+          cache-from: type=gha
+          cache-to: type=gha,mode=max,ignore-error=true
+
+      - name: Build
+        run: docker run --rm -v "$PWD:/src" --user "$(id -u):$(id -g)" cdblock-build build-cdblock linux
+
+  build-llvm-mingw:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The layers build-gcc saves. On a changed Dockerfile both jobs build them.
+      - name: Image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: cdblock-build
+          cache-from: type=gha
+
+      - name: Build
+        run: docker run --rm -v "$PWD:/src" --user "$(id -u):$(id -g)" cdblock-build build-cdblock windows
+
+  base-tests:
+    needs: [build-gcc, build-llvm-mingw]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The layers build-gcc saved.
+      - name: Image
+        id: image
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: cdblock-build
+          cache-from: type=gha
+
+      # Each check runs whether the one before it passed or not, so a run shows every failure.
+      - name: Tests
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: docker run --rm -v "$PWD:/src" --user "$(id -u):$(id -g)" cdblock-build sh -c 'make -j"$(nproc)" test'
+
+      - name: Format
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: |
+          docker run --rm -v "$PWD:/src" --user "$(id -u):$(id -g)" cdblock-build make format
+          git diff --exit-code
+
+      # clang-tidy exits 0 on a finding, so a line on its output fails the check. Its progress
+      # goes to stderr.
+      - name: clang-tidy
+        if: ${{ !cancelled() && steps.image.outcome == 'success' }}
+        run: |
+          docker run --rm -v "$PWD:/src" --user "$(id -u):$(id -g)" cdblock-build sh -c 'clang-tidy --quiet src/*.cpp src/*/*.cpp tests/emulator/*.cpp -- -std=c++20 -Iinclude -DCDBLOCK_BUILD -stdlib=libstdc++ --gcc-install-dir=/usr/local/lib/gcc/x86_64-linux-gnu/14.4.0' | tee "$RUNNER_TEMP/clang-tidy.txt"
+          test ! -s "$RUNNER_TEMP/clang-tidy.txt"
+
+  # The runner holds every dump in /dumps, laid out as dumps/README.md lists them. The build and
+  # the tests run as tester, a user apart from the runner's own.
+  firmware-tests:
+    needs: base-tests
+    if: ${{ github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') }}
+    runs-on: firmware-tests-${{ github.event.pull_request.number && format('pr-{0}', github.event.pull_request.number) || 'main' }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    env:
+      RESULTS: /tmp/firmware-tests
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # Every dump dumps/README.md lists, by its SHA-1.
+      - name: Dumps
+        run: |
+          sed -nE 's/^\| `([^`]+)` \|.*`([0-9a-f]{40})` \|$/\2  \1/p' dumps/README.md > "$RUNNER_TEMP/dumps.sha1"
+          (cd /dumps && sha1sum --check --strict "$RUNNER_TEMP/dumps.sha1")
+
+      - name: Firmware tests
+        run: |
+          sudo -u tester mkdir /home/tester/src
+          git archive HEAD | sudo -u tester tar -x -C /home/tester/src
+          sudo -u tester -H make -C /home/tester/src -j"$(nproc)" firmware-test DUMPS=/dumps RESULTS="$RESULTS"
+
+      # Every dump is there, so a part skipped is a part that did not run.
+      - name: Skips
+        run: |
+          python3 -I - "$RESULTS" <<'EOF'
+          import json, pathlib, sys
+          results = sorted(pathlib.Path(sys.argv[1]).glob("results-*.json"))
+          skipped = [f"{path.name}: {what}" for path in results for what in json.loads(path.read_text())["skipped"]]
+          print("\n".join(skipped) or ("Nothing skipped." if results else f"No results in {sys.argv[1]}."))
+          sys.exit(1 if skipped or not results else 0)
+          EOF

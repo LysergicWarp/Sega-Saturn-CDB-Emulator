@@ -39,7 +39,7 @@ review. A first pull request's checks run once a maintainer approves them.
 - `make format` changes nothing (clang-format 23).
 - clang-tidy reports nothing, with the command in the README's
   [Building](README.md#building).
-- The image's build of `libcdblock.so` and `cdblock.dll`.
+- The image's build of `libcdblock.so` and `cdblock.dll`, and of the tests against libc++.
 
 `make firmware-test` needs the dumps, so it runs on your machine, with the CDB105 dump in `dumps/`
 ([dumps/README.md](dumps/README.md)). The dumps are not in the repository and never go into it.
@@ -48,9 +48,10 @@ Each other revision adds its own decoder and package cases. The pull request car
 summary and names the revisions that ran, and a test that skipped is not a test that passed. A
 change to the MPEG card's side needs a card ROM as well.
 
-Before merge, a maintainer runs the firmware tests on the pull request merged with `main`, with
-every dump, and the run posts the `firmware-test` status a merge needs. A push after it needs
-another run. It does not replace your own run and its summary.
+Once the builds and those checks pass, the pull request's `firmware-tests` check waits for a
+maintainer, who runs the firmware tests on it merged with `main`, with every dump. A merge needs
+that check, and a push after it needs another run. It does not replace your own run and its
+summary.
 
 The `Dockerfile`'s image has the compiler, the sanitizers, clang-format, clang-tidy, Python and the
 `sh-elf` binutils, so the dumps are all a run needs beyond it:
