@@ -15,15 +15,15 @@ on:
   workflow_dispatch:
     inputs:
       pr:
-        description: The pull request's number, empty for main
+        description: PR number, empty for main
         required: false
         type: string
       sha:
-        description: The pull request's head, which the run checks, empty for main's head
+        description: PR head, empty for main
         required: false
         type: string
       runner:
-        description: The label of the runner started for this run
+        description: Runner label
         required: true
         type: string
 
