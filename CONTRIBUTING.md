@@ -48,9 +48,10 @@ Each other revision adds its own decoder and package cases. The pull request car
 summary and names the revisions that ran, and a test that skipped is not a test that passed. A
 change to the MPEG card's side needs a card ROM as well.
 
-Before merge, a maintainer runs the firmware tests on the pull request merged with `main`, with
-every dump, and the run posts the `firmware-test` status a merge needs. A push after it needs
-another run. It does not replace your own run and its summary.
+Once the builds and those checks pass, the pull request's `firmware-tests` check waits for a
+maintainer, who runs the firmware tests on it merged with `main`, with every dump. A merge needs
+that check, and a push after it needs another run. It does not replace your own run and its
+summary.
 
 The `Dockerfile`'s image has the compiler, the sanitizers, clang-format, clang-tidy, Python and the
 `sh-elf` binutils, so the dumps are all a run needs beyond it:
