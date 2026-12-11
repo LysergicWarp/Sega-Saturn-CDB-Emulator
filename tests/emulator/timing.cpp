@@ -47,6 +47,48 @@ void card_requests()
     }
 }
 
+void card_requests_on_the_clock()
+{
+    // With the clock the card's requests keep time on it, video and audio each its own, and go on
+    // while the CPU sleeps; a run of instructions shorter than a period makes none.
+    const cdblock_options options{CDBLOCK_DEVICE_TIMING | CDBLOCK_CLOCK, card_rom, sizeof card_rom};
+    Program p;
+    for (int i = 0; i < 200; ++i)
+        p.nop();
+    p.sleep();           // SR.I is 15 after the reset: nothing wakes it
+    p.loop();
+    Board b(p, &options);
+    const uint8_t words[4] = {0x11, 0x11, 0x22, 0x22};
+    cdblock_poke(b, 0x09000000, words, 4);
+    b.write(0x05ffff0f, 1, 0x0d);       // TIOR1: capture A on falling edges
+    b.write(0x05ffff10, 1, 0x01);       // TIER1: IMIEA, which the DMA request needs
+    b.write(0x05ffff05, 1, 0x0d);       // TIOR0 likewise, for the audio line
+    b.write(0x05ffff60, 4, 0x09000000); // SAR2
+    b.write(0x05ffff64, 4, 0x0a10001e); // DAR2: the card's video port
+    b.write(0x05ffff6a, 2, 2);          // TCR2
+    b.write(0x05ffff6e, 2, 0x1909);     // CHCR2: source incremented, IMIA1, words, DE
+    b.write(0x05ffff48, 2, 0x0001);
+    CHECK(b.run() == CDBLOCK_EXIT_SLEEP && cdblock_instructions(b) > 3 * CDBLOCK_CARD_PERIOD);
+    const uint64_t now = cdblock_clock_cycles(b);
+    CHECK(now < CDBLOCK_CARD_VIDEO_CYCLES && b.log(CDBLOCK_LOG_CARD_VIDEO).empty());
+    CHECK(cdblock_clock_next(b) == CDBLOCK_CARD_VIDEO_CYCLES - now);
+    CHECK(cdblock_clock_advance(b, CDBLOCK_CARD_VIDEO_CYCLES - now - 1) == 0 && b.log(CDBLOCK_LOG_CARD_VIDEO).empty());
+    CHECK(cdblock_clock_advance(b, 1) == 0);
+    auto video = b.log(CDBLOCK_LOG_CARD_VIDEO);
+    CHECK(video.size() == 1 && video[0].value == 0x1111);
+    CHECK(cdblock_clock_next(b) == CDBLOCK_CARD_VIDEO_CYCLES);
+    CHECK(cdblock_clock_advance(b, CDBLOCK_CARD_VIDEO_CYCLES) == 0);
+    video = b.log(CDBLOCK_LOG_CARD_VIDEO);
+    CHECK(video.size() == 2 && video[1].value == 0x2222 && b.peek(0x05ffff6a, 2) == 0);
+    // The audio line falls at its own period, which the video requests in between do not move.
+    CHECK(!(b.peek(0x05ffff07, 1) & 1));
+    CHECK(cdblock_clock_advance(b, CDBLOCK_CARD_AUDIO_CYCLES - 1 - cdblock_clock_cycles(b)) == 0 &&
+          !(b.peek(0x05ffff07, 1) & 1));
+    CHECK(cdblock_clock_advance(b, 1) == 0 && (b.peek(0x05ffff07, 1) & 1));
+    // A reset starts both periods again.
+    CHECK(cdblock_reset(b) == 0 && cdblock_clock_next(b) == CDBLOCK_CARD_VIDEO_CYCLES);
+}
+
 void card_video_interrupt()
 {
     Program p;
@@ -226,6 +268,7 @@ void fifo_dual_address()
 
 const std::vector<Test> timing_tests = {
     {"card data requests on their own", card_requests},
+    {"card data requests on the clock", card_requests_on_the_clock},
     {"card video interrupt once per reset", card_video_interrupt},
     {"FIFO read back by the SH-1", fifo_loopback},
     {"FIFO reset drops a transfer's leftover words", fifo_reset_drops_leftovers},

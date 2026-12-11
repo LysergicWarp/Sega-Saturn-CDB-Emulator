@@ -14,6 +14,7 @@ using cdblock::LogKind;
 
 // The library's values that the header's numbers stand for.
 static_assert(Card::period == CDBLOCK_CARD_PERIOD);
+static_assert(Card::video_cycles == CDBLOCK_CARD_VIDEO_CYCLES && Card::audio_cycles == CDBLOCK_CARD_AUDIO_CYCLES);
 static_assert(cdblock::Interface::fifo_words == CDBLOCK_FIFO_WORDS);
 static_assert(int(Exit::Error) == CDBLOCK_EXIT_ERROR);
 static_assert(int(Exit::Stop) == CDBLOCK_EXIT_STOP);

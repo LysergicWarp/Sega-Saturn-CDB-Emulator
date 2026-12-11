@@ -47,11 +47,14 @@ typedef struct cdblock_board cdblock_board;
 #define CDBLOCK_DEVICE_TIMING 0x8u /* the card and the transfer FIFO act on their own, below */
 #define CDBLOCK_CLOCK 0x10u        /* the ITU counts the system clock on its own, below */
 
-/* Device timing lets the MPEG card and the transfer FIFO act on their own, counted in
- * instructions: the card's data requests pulse every CDBLOCK_CARD_PERIOD instructions, and the FIFO
- * holds CDBLOCK_FIFO_WORDS words. The caller's other device events work as without it. README.md,
- * Device timing, has the behaviour. */
+/* Device timing lets the MPEG card and the transfer FIFO act on their own: the card's data requests
+ * pulse every CDBLOCK_CARD_PERIOD instructions, or with CDBLOCK_CLOCK on the clock, the video request
+ * every CDBLOCK_CARD_VIDEO_CYCLES cycles and the audio request every CDBLOCK_CARD_AUDIO_CYCLES, and
+ * the FIFO holds CDBLOCK_FIFO_WORDS words. The caller's other device events work as without it.
+ * README.md, Device timing, has the behaviour. */
 #define CDBLOCK_CARD_PERIOD 64
+#define CDBLOCK_CARD_VIDEO_CYCLES 278
+#define CDBLOCK_CARD_AUDIO_CYCLES 1429
 #define CDBLOCK_FIFO_WORDS 6
 
 /* The clock counts cycles of the system clock: those each instruction takes, those the entry of an
@@ -576,11 +579,11 @@ CDBLOCK_EXPORT size_t cdblock_serial_pending(const cdblock_board *board);
 
 /* The clock, with CDBLOCK_CLOCK: cycles since reset, time passing without instructions, and the
  * cycles until the next timer event, SCI0 transfer end or SCI1 event whose interrupt is enabled,
- * the serial line's next byte while SCR1 enables RXI and ERI, the disc drive's next action, or the
- * interrupt controller's decision on a request above SR's mask (0 when none is scheduled), so a
- * caller waiting on an idle CPU can skip to it. The library never skips by itself, but for that
- * decision on a request that ends SLEEP: a run from SLEEP passes its cycles and enters the
- * handler. */
+ * the serial line's next byte while SCR1 enables RXI and ERI, the disc drive's next action, the MPEG
+ * card's next data request under device timing, or the interrupt controller's decision on a request
+ * above SR's mask (0 when none is scheduled), so a caller waiting on an idle CPU can skip to it. The
+ * library never skips by itself, but for that decision on a request that ends SLEEP: a run from
+ * SLEEP passes its cycles and enters the handler. */
 CDBLOCK_EXPORT uint64_t cdblock_clock_cycles(const cdblock_board *board);
 CDBLOCK_EXPORT int cdblock_clock_advance(cdblock_board *board, uint64_t cycles);
 CDBLOCK_EXPORT uint64_t cdblock_clock_next(cdblock_board *board);

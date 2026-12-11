@@ -331,6 +331,12 @@ void Board::exchange(StateIo &io)
     drive_.drive->exchange(io);
     io.u64(executed);
     io.u64(next_card_tick);
+    io.u64(card_video_due);
+    io.u64(card_audio_due);
+    // The card's requests lie ahead of the clock when they are events, and are none otherwise.
+    io.require(card_on_clock() ? card_video_due > sh7034_.cycles() && card_audio_due > sh7034_.cycles()
+                               : !card_video_due && !card_audio_due,
+               "time of the card's next request");
     io.u32(current_pc);
     // A CPU address error not yet taken, the text of the last one, and the entry of one taken.
     io.flag(cpu_fault);
@@ -383,6 +389,8 @@ void Board::reset()
     cpu_fault = taking_fault = in_fault_entry = false;
     executed = 0;
     next_card_tick = Card::period;
+    card_video_due = card_on_clock() ? sh7034_.cycles() + Card::video_cycles : 0;
+    card_audio_due = card_on_clock() ? sh7034_.cycles() + Card::audio_cycles : 0;
     pipeline_.reset();
     timing = entering = false;
     run_.reset();
@@ -712,7 +720,7 @@ bool Board::boundary(uint32_t pc)
         return true;
     }
     // After the checks that end a run, so a run that ends here leaves the devices' turn to the next.
-    if (options.device_timing && executed >= next_card_tick)
+    if (options.device_timing && !options.clock && executed >= next_card_tick)
     {
         next_card_tick = executed + Card::period;
         card_.tick();
@@ -883,14 +891,17 @@ void Board::advance_events(uint64_t elapsed)
     for (;;)
     {
         // The devices' events in time order: on a timed link SCI0's transfer ends, SCI1's
-        // transmitter, the serial line's far end and the drive's actions, in that order at one cycle.
+        // transmitter, the serial line's far end, the drive's actions and the card's video and audio
+        // requests, in that order at one cycle.
         enum class Next
         {
             None,
             Sci0,
             Sci1,
             Line,
-            Drive
+            Drive,
+            CardVideo,
+            CardAudio
         } which = Next::None;
         uint64_t next = 0;
         auto consider = [&](uint64_t due, Next kind) {
@@ -904,6 +915,8 @@ void Board::advance_events(uint64_t elapsed)
         consider(sh7034_.sci1_due(), Next::Sci1);
         consider(serial_.due(), Next::Line);
         consider(drive_due, Next::Drive);
+        consider(card_video_due, Next::CardVideo);
+        consider(card_audio_due, Next::CardAudio);
         if (!next || next > end)
         {
             // Kept before the cycles pass, as a DMA unit the timers request may move an event.
@@ -923,6 +936,16 @@ void Board::advance_events(uint64_t elapsed)
         else if (which == Next::Line)
         {
             serial_.act();
+        }
+        else if (which == Next::CardVideo)
+        {
+            card_video_due += Card::video_cycles;
+            card_.video_request();
+        }
+        else if (which == Next::CardAudio)
+        {
+            card_audio_due += Card::audio_cycles;
+            card_.audio_request();
         }
         else
         {
@@ -945,7 +968,7 @@ uint64_t Board::next_event() const
     uint64_t deciding = 0;
     sh7034_.interrupt_request(vector, (cpu.state.sr & Sh1::SH_I) >> 4, deciding);
     for (const uint64_t due : {sh7034_.timer_event(), drive_due, link_timed() ? sh7034_.sci0_event() : 0,
-                               sh7034_.sci1_event(), serial_.event(), deciding})
+                               sh7034_.sci1_event(), serial_.event(), card_video_due, card_audio_due, deciding})
         if (due && (!best || due - sh7034_.cycles() < best))
             best = due - sh7034_.cycles();
     return best;
