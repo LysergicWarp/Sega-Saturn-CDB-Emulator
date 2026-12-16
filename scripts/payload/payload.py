@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Encode and decode Saturn CD block extension payloads, and build MPEG card ROMs.
+"""Encode and decode Saturn CD block extension payloads, build MPEG card ROMs, and show what the
+firmware loads from a card ROM or a disc.
 
 usage:
   payload.py encode INPUT OUTPUT
   payload.py decode INPUT OUTPUT
   payload.py card INPUT OUTPUT
   payload.py uncard INPUT OUTPUT
+  payload.py show CARD [CDBLOCK]
+  payload.py scan [--all] PATH...
 
 encode turns plain data into a payload the firmware's decoder accepts: the encoded blocks and the
 eight-byte check value. decode reverses it and fails when the check value does not match. Plain
@@ -16,6 +19,21 @@ longword, the payload, and zeros. The expansion loader accepts an encoded length
 bytes, so the code can be up to 0x4ff8 bytes. uncard decodes the code from a card ROM, the known
 cards' included.
 
+show prints what the expansion loader makes of a card ROM: the encoded length, the check value, the
+code's size and SHA-1, its version, its entry point and the entries its table sets, each with the
+command or stub that jumps through it. The known cards and the two builds of their code are named
+by SHA-1. With CDBLOCK, a CD-block dump, it gives the table as the known cards' entry point leaves
+it, filled from the dump's ROM table.
+
+scan looks for disc extensions in disc images: cue sheets, .iso files of 2048-byte sectors, raw
+.bin files of 2352-byte sectors, and folders, searched for cue sheets and for the .iso and .bin
+files no sheet names. It reads the Saturn header from the first 15 sectors at frame address 150, as
+disc authentication does, and gives what the disc extension loader does with the header's
+extension fields. The loader runs only for a disc that authentication accepts, which scan takes as
+given. It takes the lead-out as the image's end, after a sheet's last POSTGAP, where a pressed
+disc's may lie further on. It prints the discs with the fields set, with no header or not read,
+and every disc with --all, then the count of each.
+
 The block transform and its inverse are written from the decoder's equations, with no firmware
 code. W, SB, U and P in the script's helpers are the equations' names, from the Conventions of the
 firmware documentation's decoder guide:
@@ -24,14 +42,54 @@ https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Document
 examples:
   payload.py card lifecycle-extension.bin lifecycle-card.bin
   payload.py uncard card.bin card-code.bin
+  payload.py show card.bin cdb105.bin
+  payload.py scan --all discs
 """
 
 import argparse
+import hashlib
+import os
+import re
 import sys
 
 MASK = 0xFFFFFFFF
 CARD_ROM = 0x80000
 CARD_PAYLOAD = 0x5000
+
+# The known cards' ROMs by SHA-1, as the firmware documentation's card overview lists them, with
+# their MAME set names.
+CARDS = {
+    "f7171b2a8f1c464696771941225c32d636b59349":
+        "Sega Saturn Movie Card HSS-0119, one dot on the back, version 1.102 (ssmovie)",
+    "2f5ebd434f6d5b82e93d03e5626007bd5380f652": "Sega Video CD Card MK-80310, version 1.105 (vcd)",
+    "40f284e79f205728b72c7d7c0cf0bae0ade38f76":
+        "Hitachi Video CD card, one dot on the front, version 1.009 (hivcd1d)",
+    "88aa35e48e655540e87ebeae10220413a8feee81":
+        "Hitachi Video CD card, two dots on the front, version 1.011 (hivcd2d)",
+    "eaac576b8b5e79e7df5e3efd70275b220ff70d78": "Victor RG-VC1 Video CD Decoder, version 1.002 (jvcvc1)",
+    "567f82a31d5f93676120d699869b3ca64995e167": "Victor RG-VC2 Twin Operator, version 2.000 (jvcvc2a)",
+    "286f2c75b1a5bb9d7df23db9f0a381e61b1ac76c": "Victor RG-VC2 Twin Operator, version 2.001 (jvcvc2)",
+    "bb6459da484864226616c5d45b779d4b1644c527": "Victor RG-VC20, version 3.000 (jvcvc20)",
+}
+# The two builds of the known cards' code, by SHA-1 of the decoded code.
+BUILDS = {
+    "74beb5ab13c72279f99fa82cbf5905c1b162b607": "version 1, on every known card but MK-80310",
+    "b9bd40dea50a5ed00abed5c9cab5bcab6026293b": "version 2, on MK-80310",
+}
+ENTRY_TABLE = 8            # offset of the card code's entry table, entries 0 to 88
+ENTRIES = 89
+COMMAND_ENTRIES = 32       # entries 0 to 31, which commands 90 to AF jump through
+STUBS = 0xF80A             # the stub for entry 32, then one each four bytes
+CDBLOCK_ROM = 0x10000
+ROM_TABLE = 0xF938         # the CD block's ROM table, at this address in every known revision
+ROM_TABLE_BYTE = 0xF934    # the byte the known cards' entry point compares with the card's version
+
+FIRST_FRAME = 150          # the frame address of the first file's first sector
+HEADER_SECTORS = 15        # the sectors disc authentication reads for the Saturn header
+SECTOR_DATA = 2048
+SATURN_HEADER = b"SEGA SEGASATURN "
+EXTENSION_FIELDS = 0xF8    # the extension's frame address, then its encoded length, in the header
+TRACK_SECTORS = {"MODE1/2048": 2048, "MODE1/2352": 2352, "MODE2/2352": 2352, "AUDIO": 2352}
 
 
 class PayloadError(Exception):
@@ -238,14 +296,351 @@ def card_code(rom):
     return decode(rom[4:4 + length])
 
 
+def longword(data, at):
+    return int.from_bytes(data[at:at + 4], "big")
+
+
+def sha1(data):
+    return hashlib.sha1(data).hexdigest()
+
+
+def entry_name(n):
+    """The command or the stub that jumps through entry n."""
+    if n < COMMAND_ENTRIES:
+        return f"command {0x90 + n:02X}"
+    return f"stub {STUBS + 4 * (n - COMMAND_ENTRIES):#06x}"
+
+
+def card_lines(rom, dump=None):
+    """What the expansion loader makes of a card ROM, line by line. With a CD-block dump, the entry
+    table as the known cards' entry point leaves it. A ROM the loader keeps nothing of raises
+    PayloadError after the lines that show why."""
+    yield CARDS.get(sha1(rom), "not a known card ROM")
+    length = longword(rom, 0)
+    if not 1 <= length <= CARD_PAYLOAD:
+        raise PayloadError(f"encoded length {length:#x} outside the loader's 1..{CARD_PAYLOAD:#x}")
+    if len(rom) < 4 + length:
+        raise PayloadError(f"the ROM ends at {len(rom):#x}, before the payload's end at {4 + length:#x}")
+    code, check, trailer = decode_with_check(rom[4:4 + length])
+    yield f"  length       {length:#x}, {(length >> 3) - 1} blocks of code and the check value"
+    if check != trailer:
+        raise PayloadError(f"check value {pair_bytes(check).hex()} does not match the trailer "
+                           f"{pair_bytes(trailer).hex()}, so the loader keeps nothing")
+    yield f"  check value  {pair_bytes(check).hex()}, matches the trailer"
+    digest = sha1(code)
+    build = f", the known cards' code {BUILDS[digest]}" if digest in BUILDS else ""
+    yield f"  code         {len(code):#x} bytes, SHA-1 {digest}{build}"
+    yield f"  version      {code[0]}, byte +1 {code[1]}, entry point {longword(code, 4):#010x}"
+    end = ENTRY_TABLE + 4 * ENTRIES
+    if len(code) < end:
+        yield f"  the code ends at +{len(code):#x}, before its entry table ends at +{end:#x}"
+        return
+    card = [longword(code, ENTRY_TABLE + 4 * n) for n in range(ENTRIES)]
+    if dump is None:
+        yield f"  entries      {sum(map(bool, card))} of {ENTRIES} set"
+        for n, value in enumerate(card):
+            if value:
+                yield f"    {n:2}  {entry_name(n):<12} {value:#010x}"
+        return
+    if len(dump) != CDBLOCK_ROM:
+        raise PayloadError(f"a CD-block dump is {CDBLOCK_ROM:,} bytes, this one {len(dump):,}")
+    byte = dump[ROM_TABLE_BYTE]
+    rom_table = [longword(dump, ROM_TABLE + 4 * n) for n in range(ENTRIES)]
+    # The entry point fills the card's table from the ROM table. When the ROM's byte is greater than
+    # the card's version, every nonzero ROM entry replaces the card's. Otherwise each empty card
+    # entry takes the ROM's.
+    rom_first = byte > code[0]
+    if rom_first:
+        rule = "above the card's version, so every nonzero ROM entry replaces the card's"
+    else:
+        rule = "not above the card's version, so the ROM's entries fill the card's empty ones"
+    yield f"  ROM table    byte {byte} at {ROM_TABLE_BYTE:#06x}, {rule}"
+    rows, card_alone, both, rom_alone = [], 0, 0, 0
+    for n, (mine, theirs) in enumerate(zip(card, rom_table)):
+        card_alone += bool(mine) and not theirs
+        both += bool(mine) and bool(theirs)
+        rom_alone += bool(theirs) and not mine
+        if (rom_first and theirs) or not mine:
+            value, source, over = theirs, "ROM", ", over the card's" if mine else ""
+        else:
+            value, source, over = mine, "card", ", over the ROM's" if theirs else ""
+        if value:
+            rows.append(f"    {n:2}  {entry_name(n):<12} {value:#010x}  {source}{over}")
+    yield (f"  entries      {len(rows)} of {ENTRIES} set as the known cards' entry point leaves them: "
+           f"{card_alone} the card's alone, {both} in both, {rom_alone} the ROM's alone")
+    yield from rows
+
+
+class ImageError(Exception):
+    pass
+
+
+class Image:
+    """A disc image from frame address 150 on: runs of frames, each (first frame, count, file, first
+    sector in the file, sector size), and the lead-out where the last run ends. A run with no file
+    holds the frames of a PREGAP or a POSTGAP."""
+
+    def __init__(self, path):
+        self.files = {}
+        low = path.lower()
+        if low.endswith(".cue"):
+            self.runs, self.lead_out = sheet_runs(path)
+        else:
+            size = 2048 if low.endswith(".iso") else 2352
+            if not os.path.isfile(path):
+                raise ImageError("not found")
+            count = os.path.getsize(path) // size
+            self.runs, self.lead_out = [(FIRST_FRAME, count, path, 0, size)], FIRST_FRAME + count
+
+    def sector(self, frame):
+        """The mode byte and the 2048 data bytes the firmware takes from a frame, or None for a frame
+        outside the image. A 2352-byte sector's data starts after 16 bytes for mode 1 and 24
+        otherwise, and a 2048-byte sector is mode 1."""
+        for first, count, path, start, size in self.runs:
+            if not first <= frame < first + count:
+                continue
+            if path is None:
+                return 1, bytes(SECTOR_DATA)
+            if path not in self.files:
+                self.files[path] = open(path, "rb")
+            file = self.files[path]
+            file.seek((start + frame - first) * size)
+            raw = file.read(size)
+            if len(raw) < size:
+                return None
+            if size == SECTOR_DATA:
+                return 1, raw
+            mode = raw[15]
+            skip = 16 if mode == 1 else 24
+            return mode, raw[skip:skip + SECTOR_DATA]
+        return None
+
+    def close(self):
+        for file in self.files.values():
+            file.close()
+        self.files = {}
+
+
+def frames(text, number):
+    match = re.fullmatch(r"(\d+):(\d+):(\d+)", text)
+    if not match:
+        raise ImageError(f"line {number}: {text} is not MM:SS:FF")
+    minutes, seconds, frame = map(int, match.groups())
+    return (minutes * 60 + seconds) * 75 + frame
+
+
+def sheet_runs(sheet):
+    """The runs and the lead-out of a cue sheet's disc. The files follow each other from frame
+    address 150, a track's PREGAP frames before its first index and its POSTGAP frames after its
+    last sector."""
+    files = []
+    with open(sheet, encoding="utf-8-sig", errors="replace") as text:
+        lines = text.read().splitlines()
+    for number, line in enumerate(lines, 1):
+        match = re.match(r'\s*FILE\s+(?:"([^"]*)"|(\S+))', line, re.I)
+        if match:
+            files.append((os.path.join(os.path.dirname(sheet), match.group(1) or match.group(2)), []))
+            continue
+        match = re.match(r"\s*TRACK\s+\d+\s+(\S+)", line, re.I)
+        if match:
+            if not files:
+                raise ImageError(f"line {number}: a track before any file")
+            kind = match.group(1).upper()
+            if kind not in TRACK_SECTORS:
+                raise ImageError(f"line {number}: track type {kind} is not read")
+            files[-1][1].append({"size": TRACK_SECTORS[kind], "start": None, "pregap": 0, "postgap": 0})
+            continue
+        match = re.match(r"\s*(INDEX\s+\d+|PREGAP|POSTGAP)\s+(\S+)", line, re.I)
+        if match:
+            if not files or not files[-1][1]:
+                raise ImageError(f"line {number}: {match.group(1).split()[0]} outside a track")
+            track, value = files[-1][1][-1], frames(match.group(2), number)
+            what = match.group(1).upper()
+            if what.startswith("INDEX"):
+                track["start"] = value if track["start"] is None else min(track["start"], value)
+            else:
+                track[what.lower()] = value
+    if not any(tracks for _, tracks in files):
+        raise ImageError("no track")
+    runs, frame = [], FIRST_FRAME
+    for path, tracks in files:
+        if not tracks:
+            continue
+        if not os.path.isfile(path):
+            raise ImageError(f"{os.path.basename(path)} not found")
+        size = tracks[0]["size"]
+        if any(track["size"] != size for track in tracks):
+            raise ImageError(f"the tracks of {os.path.basename(path)} differ in sector size")
+        sectors = os.path.getsize(path) // size
+        starts = [track["start"] or 0 for track in tracks] + [sectors]
+        if starts[0]:
+            runs.append((frame, starts[0], path, 0, size))
+            frame += starts[0]
+        for i, track in enumerate(tracks):
+            held = max(starts[i + 1] - starts[i], 0)
+            if track["pregap"]:
+                runs.append((frame, track["pregap"], None, 0, size))
+                frame += track["pregap"]
+            if held:
+                runs.append((frame, held, path, starts[i], size))
+                frame += held
+            if track["postgap"]:
+                runs.append((frame, track["postgap"], None, 0, size))
+                frame += track["postgap"]
+    return runs, frame
+
+
+def extension_load(image, address, length):
+    """What the disc extension loader does with an extension's frame address and encoded length."""
+    if address > image.lead_out:
+        return (f"the address is past the lead-out, taken as the image's end at frame address "
+                f"{image.lead_out:,}, so nothing loads")
+    count = -(-length // SECTOR_DATA)
+    if count > 0xFF:
+        return f"{count:,} sectors, a count the loader keeps only the low byte of, so scan stops there"
+    collected = bytearray()
+    for n in range(count):
+        sector = image.sector(address + n)
+        if sector is None:
+            return f"frame address {address + n:,} is not in the image, so scan stops there"
+        collected += sector[1]
+    try:
+        code, check, trailer = decode_with_check(bytes(collected[:length]))
+    except PayloadError:
+        return "under two blocks, so the decoder fails and nothing loads"
+    if check != trailer:
+        return (f"check value {pair_bytes(check).hex()} does not match the trailer "
+                f"{pair_bytes(trailer).hex()}, so nothing loads")
+    if len(code) < 0x46:
+        return f"the check value matches, and the code ends at +{len(code):#x}, before +0x44"
+    if not code[0x44]:
+        return "the check value matches, and +0x44 is 0, so the loader clears the code"
+    entry = longword(code, 0x3C)
+    called = f"entry {entry:#010x}" if entry else "no entry, +0x3c is 0"
+    return (f"kept, {len(code):#x} bytes: VBR {longword(code, 0):#010x}, {called}, "
+            f"+0x44 {code[0x44]:#04x}, +0x45 {code[0x45]:#04x}")
+
+
+def reason(error):
+    """An error's text without the path, which the line already starts with."""
+    if isinstance(error, OSError) and error.strerror:
+        return error.strerror
+    return str(error)
+
+
+def disc_result(path):
+    """A line for a disc, its header and what the disc extension loader does with the header's
+    fields, and the disc's kind: "fields", "none" for a header without them, "no header" or
+    "not read"."""
+    try:
+        image = Image(path)
+    except (ImageError, OSError) as error:
+        return reason(error), "not read"
+    try:
+        for i in range(HEADER_SECTORS):
+            sector = image.sector(FIRST_FRAME + i)
+            if sector is None:
+                return f"the image ends after {i} sectors, with no Saturn header", "no header"
+            mode, data = sector
+            if mode != 1:
+                ended = f"sector {i} is mode {mode}, which ends the header scan with no Saturn header"
+                return ended, "no header"
+            if data.startswith(SATURN_HEADER):
+                break
+        else:
+            return f"no Saturn header in {HEADER_SECTORS} sectors", "no header"
+        product_number = data[0x20:0x2A].decode("ascii", "replace").replace("\0", " ").strip()
+        address, length = longword(data, EXTENSION_FIELDS), longword(data, EXTENSION_FIELDS + 4)
+        where = f"{product_number}, header in sector {i}"
+        if not address and not length:
+            return f"{where}, no extension", "none"
+        if not address or not length:
+            fields = f"extension fields {address:08x} {length:08x}, one is zero so nothing loads"
+            return f"{where}, {fields}", "fields"
+        return (f"{where}, extension at frame address {address:,}, {length:#x} encoded bytes: "
+                f"{extension_load(image, address, length)}"), "fields"
+    except OSError as error:
+        return reason(error), "not read"
+    finally:
+        image.close()
+
+
+def discs(paths):
+    """Each disc under the given paths: a path given, or in a folder the cue sheets and the .iso and
+    .bin files no sheet there names."""
+    for path in paths:
+        if not os.path.isdir(path):
+            yield path
+            continue
+        for root, folders, files in os.walk(path):
+            folders.sort()
+            named = set()
+            for name in sorted(files):
+                if not name.lower().endswith(".cue"):
+                    continue
+                try:
+                    with open(os.path.join(root, name), encoding="utf-8-sig", errors="replace") as sheet:
+                        lines = sheet.read().splitlines()
+                except OSError:
+                    lines = []    # the sheet's own line says why
+                for line in lines:
+                    match = re.match(r'\s*FILE\s+(?:"([^"]*)"|(\S+))', line, re.I)
+                    if match:
+                        named.add(os.path.normcase(os.path.join(root, match.group(1) or match.group(2))))
+                yield os.path.join(root, name)
+            for name in sorted(files):
+                full = os.path.join(root, name)
+                if name.lower().endswith((".iso", ".bin")) and os.path.normcase(full) not in named:
+                    yield full
+
+
+def scan(paths, everything):
+    counts = {"fields": 0, "none": 0, "no header": 0, "not read": 0}
+    for path in discs(paths):
+        line, kind = disc_result(path)
+        counts[kind] += 1
+        if kind != "none" or everything:
+            print(f"{path}: {line}")
+    print(f"{sum(counts.values())} discs: {counts['fields']} with extension fields, {counts['none']} "
+          f"without, {counts['no header']} with no Saturn header, {counts['not read']} not read")
+
+
 def main():
     parser = argparse.ArgumentParser(
         usage=argparse.SUPPRESS, description=__doc__,
         formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("action", choices=["encode", "decode", "card", "uncard"])
-    parser.add_argument("input")
-    parser.add_argument("output")
+    actions = parser.add_subparsers(dest="action", required=True)
+    for name in ("encode", "decode", "card", "uncard"):
+        files = actions.add_parser(name)
+        files.add_argument("input")
+        files.add_argument("output")
+    show = actions.add_parser("show")
+    show.add_argument("card")
+    show.add_argument("cdblock", nargs="?")
+    disc = actions.add_parser("scan")
+    disc.add_argument("--all", action="store_true")
+    disc.add_argument("paths", nargs="+")
     args = parser.parse_args()
+    # A path or a product number the console's code page cannot print is escaped, not an error.
+    sys.stdout.reconfigure(errors="backslashreplace")
+    if args.action == "scan":
+        scan(args.paths, args.all)
+        return
+    if args.action == "show":
+        try:
+            with open(args.card, "rb") as f:
+                rom = f.read()
+            dump = None
+            if args.cdblock:
+                with open(args.cdblock, "rb") as f:
+                    dump = f.read()
+            lines = card_lines(rom, dump)
+            print(f"{args.card}: {next(lines)}")
+            for line in lines:
+                print(line)
+        except (PayloadError, OSError) as error:
+            sys.exit(f"payload.py: {error}")
+        return
     with open(args.input, "rb") as f:
         data = f.read()
     action = {"encode": encode, "decode": decode, "card": card_rom, "uncard": card_code}[args.action]

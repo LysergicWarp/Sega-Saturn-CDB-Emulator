@@ -1004,7 +1004,7 @@ see what happened, and so do the state functions.
 | `tests/emulator/` | The library's tests, hand-encoded SH-1 programs that need no ROM (`make test`) |
 | `cdblock/` | The [Python harness](#the-python-harness): the library's binding and the harness on it, with a profile for each known revision |
 | `examples/` | Card extensions in SH-1 assembly and the scenarios that run them ([examples](examples/README.md)) |
-| `scripts/` | `payload/payload.py`, the extension payload encoder and decoder, and `ring/`, which replays disc authentication's checks and builds the ring's sectors |
+| `scripts/` | `payload/payload.py`, the extension payload encoder and decoder, which also shows a card ROM's code and finds disc extensions in disc images, and `ring/`, which replays disc authentication's checks and builds the ring's sectors |
 | `tests/firmware/` | The [firmware tests](#firmware-tests), on dumps you supply (`make firmware-test`) |
 | `dumps/` | The dumps you supply ([dumps/README.md](dumps/README.md)) |
 
@@ -1213,6 +1213,10 @@ drive.insert(Image("game.cue", rom))
 - A second session, other image formats, subcode files and the lead-in's own Q are not read.
 
 [`payload.py`](scripts/payload/payload.py) encodes and decodes extension payloads and card ROMs.
+`show` gives what the expansion loader makes of a card ROM, and with a CD-block dump the entry
+table as the known cards' entry point leaves it. `scan` reads the Saturn header of disc images as
+disc authentication does and gives what the disc extension loader does with its extension fields.
+It takes the lead-out as the image's end, where a pressed disc's may lie further on.
 In [`scripts/ring/`](scripts/ring/), `ring.py` replays disc authentication's checks and `make.py`
 builds the sectors they read. Both print positions as MM:SS:FF and as an LBA, the frame address
 less 150.
@@ -1227,7 +1231,8 @@ has that name, as on Windows.
 - `encoding`: `payload.py` on the same cases, round trips, and each known card's code encoded back
   to the payload in its ROM, its length word and payload byte for byte.
 - `scripts`: `ring.py` on its example files but `sectors.txt`, which needs a disc image, and
-  `make.py`'s sectors, and `payload.py`'s card ROM and back, through their command lines.
+  `make.py`'s sectors, and `payload.py`'s card ROM and back, its `show` on a card ROM it builds and
+  on each known card, and its `scan` on disc images the test builds, through their command lines.
 - `package`: `python -m cdblock` on each revision with no card and with each card, sectors put and
   got, the lifecycle and module extensions as source, ELF, plain code and card ROM, the command
   line, the R-W subcode of an audio play through `20` (Get Subcode), an audio play's sectors at the
