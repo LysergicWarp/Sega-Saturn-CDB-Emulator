@@ -10,8 +10,9 @@ loop.
 - From the first task on a run is allowed the code of the tasks' setup, of tasks 8 and 5 and of
   this area, and the memory they write. Its accesses to the device registers and to the first
   buffers are logged, each with the SR its instruction started with.
-- TIOR3's bits 7 and 3 and TIER3's bits 7 to 3 are reserved and read as 1 (SH7034 hardware manual,
-  the ITU's registers), so the setup reads them set and writes them back set.
+- TIOR3's bit 3 and TIER3's bits 6 to 3 always read as 1 (Hardware Manual, sections 10.2.10 and
+  10.2.12, printed 248 and 251). Bit 7 of each is undefined in the manual and reads 1 in the
+  library, unconfirmed. So the setup reads these bits set and writes them back set.
 - Pinned: where each case ends, its instructions and the exceptions it enters, and the area's
   instructions the cases reach.
 """

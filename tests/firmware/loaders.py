@@ -14,7 +14,8 @@ installation, and the expansion extension's load from the card's ROM.
 - The cases: the preparation over lengths, start addresses and the limit, and the reset. The
   collection of a sector in both sector modes, with more to come and as the last. The installation
   for each decoder result and flag byte, and with the decoder run on a payload it rejects. The
-  expansion extension's length gate, and the callback's decision from the two extensions' bytes.
+  expansion extension's length gate, where the decoder runs on the card ROM's zero bytes for each
+  length the gate lets through, and the callback's decision from the two extensions' bytes.
 - Pinned: where each case ends, its instructions and the exceptions it enters, and the loaders'
   instructions the cases reach.
 """

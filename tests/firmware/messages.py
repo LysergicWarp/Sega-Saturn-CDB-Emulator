@@ -196,7 +196,8 @@ def sext8(v):
 class Model:
     """The services as the firmware documentation's kernel guide gives them, on a copy of the on-chip
     RAM, with the ROM's tables read from the dump: the records at 0x1464, the mailboxes at 0x1428
-    and 0x14a0, and the ready chains at 0x13ec."""
+    and 0x14a0, and the ready chains at 0x13ec. The source filter is as the firmware applies it: a
+    filter of 0, and a class equal to the destination's own ID, let a message through."""
 
     def __init__(self, rom, programs, lay, ram):
         self.rom, self.programs, self.layout, self.m = rom, dict(programs), lay, bytearray(ram)
@@ -619,7 +620,7 @@ def run_rom(revision, context):
     covered = set()
     for name, programs, end, setup, check, changed in cases():
         case = suite.case(name)
-        case.info["start"] = "reset, the idle state changed" if changed else "reset"
+        case.info["start"] = "reset, task code written at idle" + (" and the idle state changed" if changed else "")
         try:
             b = MessagesBench(image)
         except (RunError, EmulatorError) as error:

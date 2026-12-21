@@ -52,11 +52,11 @@ class Run:
         self.exit, self.entries, self.traps, self.mark = 0, [], 0, 0
 
     def reset(self, events=None):
-        """Reset to the first task in place of the routine's entry: the on-chip RAM filled with
-        0xa5, the buffer RAM clear, the devices answered as in the startup test. events maps PCs
-        to functions called with the board on the way."""
+        """Reset to the first task in place of the routine's entry: the on-chip RAM and the buffer
+        RAM filled, the devices answered as in the startup test. events maps PCs to functions
+        called with the board on the way."""
         bd = self.bd
-        bd.poke(0x0F000000, b"\xa5" * 0x1000)
+        fill(bd)
         start_cpu(bd)
         for start, end in areas.ranges("startup") + BESIDE:
             bd.add_code_range(start, end)

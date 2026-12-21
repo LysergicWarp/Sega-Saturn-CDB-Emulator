@@ -175,7 +175,7 @@ def cases():
             case.check(bd.peek32(0x0F0001EC) == (TAIL if behind else B if above else 0), "the head of B's chain")
             if behind:
                 case.check(bd.peek32(TAIL + 16) == B, "B behind the task in its chain")
-            case.check(bd.peek32(B + 16) == 0 and c.r[14] == initial.r[14], "B's link clear, r14 kept")
+            case.check(bd.peek32(B + 16) == 0 and c.r[14] == initial.r[14], "B's link not written, r14 kept")
         out.append((name, 0x102E, setup, check))
 
     for state in (0, 3, 5, 6):

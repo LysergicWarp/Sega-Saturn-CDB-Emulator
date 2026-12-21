@@ -1293,7 +1293,8 @@ are left out: part of their code is at other addresses.
   attempt and `TRAPA 0x2c`, called by task code the test puts in the buffer RAM and compared with
   a model of the services at each call.
 - `loaders`: the disc extension's preparation, collection and installation and the expansion
-  extension's load from the card's ROM, with the payload decoder's outcome declared.
+  extension's load from the card's ROM. The payload decoder's outcome is declared, except where
+  it runs on a payload of zero bytes and turns it away.
 - `header`: the disc header's parser: a header recognized or turned away, the saved ID, the
   retries, and the disc extension's preparation from the fields the parse keeps.
 - `tasks`: the first seven tasks' setups after reset, a task's wait for a message and its resume
