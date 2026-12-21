@@ -43,6 +43,7 @@ from cdblock.host import DRDY, EFLS, PEND, REJECT, Host, RunError
 from .common import PROFILES, EmulatorError, Suite, board
 from .package import (HARNESS_FLAGS, PLAY_OVERSHOOT, SECTOR_CYCLES, cli_status, get_toc, idle_for, q_bytes, refuses,
                       samples, take_words, toc)
+from .pins import Pins
 
 # The volume the suite builds: the descriptor 16 sectors in, where the firmware reads it at frame
 # address 166, its terminator, the root directory and the files, name and bytes each.
@@ -757,5 +758,7 @@ def run(context):
     bench.run("cdb105 state", check_state(rom, folder))
     bench.base.close()
     check_cli(suite, context.dumps, folder)
-    suite.pin("cases", len(suite.cases), 12)
+    pins = Pins(suite, context.write_pins)
+    pins.total("cases", len(suite.cases))
+    pins.close()
     return [suite]

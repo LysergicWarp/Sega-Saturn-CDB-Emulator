@@ -1,0 +1,23 @@
+{
+ "cases": {
+  "toc-transfer-complete": {"exitPc": "00001be6", "instructions": 16769, "hostWords": 204, "portWords": 0, "responses": ["410000cc00000000", "010000cc00000000"]},
+  "toc-transfer-partial": {"exitPc": "00001be6", "instructions": 16718, "hostWords": 64, "portWords": 0, "responses": ["410000cc00000000", "0100004000000000"]},
+  "subcode-q-transfer-complete": {"exitPc": "00001be6", "instructions": 16769, "hostWords": 5, "portWords": 0, "responses": ["4100000500000000", "0100000500000000"]},
+  "end-without-transfer": {"exitPc": "00001be6", "instructions": 215, "hostWords": 0, "portWords": 0, "responses": ["00ffffff00000000"]},
+  "put-then-get-by-mode": {"exitPc": "00001be6", "instructions": 5261, "hostWords": 4234, "portWords": 0, "responses": ["00ffffffffffffff", "40ffffffffffffff", "0000126000000000", "00ffffffffffffff", "40ffffffffffffff", "0000108a00000000"]},
+  "get-sector-lengths": {"exitPc": "00001be6", "instructions": 7068, "hostWords": 0, "portWords": 0, "responses": ["00ffffffffffffff", "40ffffffffffffff", "0000049800000000", "00ffffffffffffff", "40ffffffffffffff", "0000000000000000", "00ffffffffffffff", "40ffffffffffffff", "0000000000000000", "00ffffffffffffff", "40ffffffffffffff", "0000000000000000"]},
+  "put-sectors": {"exitPc": "00001be6", "instructions": 2161, "hostWords": 0, "portWords": 0, "responses": ["40ffffffffffffff", "0000080000000000"]},
+  "put-sector-lengths": {"exitPc": "00001be6", "instructions": 5914, "hostWords": 0, "portWords": 0, "responses": ["00ffffffffffffff", "40ffffffffffffff", "0000000000000000", "00ffffffffffffff", "40ffffffffffffff", "0000000000000000", "00ffffffffffffff", "40ffffffffffffff", "0000000000000000"]},
+  "put-end-copies-into-next-slot": {"exitPc": "00001be6", "instructions": 2117, "hostWords": 0, "portWords": 7, "responses": ["40ffffffffffffff", "0000040500000000"]},
+  "put-end-copies-six": {"exitPc": "00001be6", "instructions": 1771, "hostWords": 0, "portWords": 6, "responses": ["40ffffffffffffff", "000003fc00000000"]},
+  "put-end-empty-interface": {"exitPc": "00001be6", "instructions": 1719, "hostWords": 0, "portWords": 0, "responses": ["40ffffffffffffff", "000003fd00000000"]},
+  "get-chain-ends-early": {"exitPc": "00001be6", "instructions": 5497, "hostWords": 2048, "portWords": 0, "responses": ["40ffffffffffffff", "0000100000000000", "40ffffffffffffff", "00ffffffffffffff", "00ffffff00000000"]},
+  "get-connection-lost": {"exitPc": "00001be6", "instructions": 6322, "hostWords": 1024, "portWords": 0, "responses": ["40ffffffffffffff", "0000080000000000", "40ffffffffffffff", "0000040000000000", "40ffffffffffffff", "00ffffffffffffff", "00ffffff00000000"]},
+  "put-end-connection-lost": {"exitPc": "00001be6", "instructions": 4948, "hostWords": 0, "portWords": 2, "responses": ["40ffffffffffffff", "0000040000000000", "40ffffffffffffff", "00ffffffffffffff", "00ffffff00000000"]},
+  "get-start-without-sector": {"exitPc": "00001be6", "instructions": 3151, "hostWords": 0, "portWords": 0, "responses": ["40ffffffffffffff", "0000040000000000", "00ffffff00000000"]}
+ },
+ "totals": {
+  "distinctPcs": 458,
+  "unvisitedPcs": ["00002432"]
+ }
+}

@@ -4,7 +4,7 @@ The dumps come from a folder laid out as dumps/README.md lists them: CD-block RO
 MPEG card ROMs in mpeg-card/, each known by its SHA-1. A test runs the parts its dumps allow and
 names the rest skipped. A case collects every mismatch instead of stopping at the first, so one run
 shows the whole picture. A pinned total, such as the instructions a run takes, is compared only when
-every dump it covers is there.
+every dump it covers is there. The pinned figures a run gives are kept in pins/ (pins.py).
 """
 import hashlib
 
@@ -97,7 +97,7 @@ class Case:
 
 
 class Suite:
-    """A test's cases, the totals it pins and what it skipped."""
+    """A test's cases, the totals it pins, what it skipped and what it has to say beside them."""
 
     def __init__(self, name):
         self.name = name
@@ -105,6 +105,7 @@ class Suite:
         self.totals = {}
         self.pins = {}
         self.skipped = []
+        self.notes = []
 
     def case(self, name):
         c = Case(name)

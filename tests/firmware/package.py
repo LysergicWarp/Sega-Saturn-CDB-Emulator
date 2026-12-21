@@ -5,7 +5,8 @@ known revision: strict, the clock skipping on at the profile's idle loop.
   card loaded through E0, turned on with 93 and 01 answering its MPEG version. Startup's
   diagnostic words show its card check passed with a card and failed all four bits without.
   CDB104's vcd run again with the clock running at the idle loop takes the same instructions.
-- Each profile's code ranges, pinned by their size.
+- Each profile's code ranges, pinned by their size, and each revision's instructions from reset to
+  the signature and over the default run.
 - Four sectors put through 64 and read back through 61 on every revision, the steps back to back
   and each 06 step with the firmware's word count and the transfer's sectors.
 - The lifecycle and module example extensions, each as source, ELF, plain code and card ROM on
@@ -71,12 +72,11 @@ from cdblock.host import CMOK, DCHG, DRDY, ESEL, HIRQ, MPCM, PEND, REJECT, WAIT,
 
 from . import rw
 from .common import PROFILES, ROMS, EmulatorError, Suite, board
+from .pins import Pins
 
 EXAMPLES = pathlib.Path(__file__).resolve().parents[2] / "examples"
 LIFECYCLE = EXAMPLES / "lifecycle-extension.s"
 MODULE = EXAMPLES / "module-extension.s"
-# Instructions from reset to the signature. CDB106 and YGR022 take seven more.
-BOOT = {"cdb104": 3_601_460, "cdb105": 3_601_460, "cdb106": 3_601_467, "ygr022": 3_601_467}
 # Startup's diagnostic words: the address lines that failed, then bits 0..3 its interface and
 # buffer tests and bits 4..7 the card check.
 DIAGNOSTICS = 0x0F000000
@@ -87,7 +87,7 @@ SECTORS = 4
 HARNESS_FLAGS = binding.DEVICE_TIMING | binding.CLOCK
 # The clock runs ITU4, which the firmware starts at φ/8 with its overflow interrupt, one every
 # 524,288 cycles. Its handler takes 15 instructions.
-OVI4, OVERFLOW_INSTRUCTIONS = 98, 15
+OVI4 = 98
 # Host command 00 to its CMOK: the instructions it is given, and the range the cycles of each fall
 # in on average. Its IRQ6, vector 70, reaches the handler after the interrupt controller's four
 # cycles, up to two more of the idle loop's branch, and the entry's nine.
@@ -176,7 +176,10 @@ def check_run(case, bd, host, result, extension):
 
 
 def check_matrix(suite, dumps):
-    routes = {}
+    """Each revision with no card and with each card. Returns each revision's instructions from
+    reset to the signature, which every run of it takes, and its vcd run's instructions and
+    overflows."""
+    routes, boots = {}, {}
     for name in ROMS:
         if name not in dumps.roms:
             continue
@@ -190,13 +193,13 @@ def check_matrix(suite, dumps):
             bd, host, result = direct(image, extension)
             check_run(case, bd, host, result, extension)
             if host.steps:
-                case.equal(host.steps[0].instructions, BOOT[name], "boot")
+                case.equal(host.steps[0].instructions, boots.setdefault(name, host.steps[0].instructions), "boot")
             words = bd.peek16(DIAGNOSTICS), bd.peek16(DIAGNOSTICS + 2)
             case.equal(words, (0, 0) if card else (0, 0xF0), "diagnostic words")
             if card == "vcd":
                 routes[name] = bd.instructions, overflows(bd)
             bd.close()
-    return routes
+    return routes, boots
 
 
 def check_without_skip(suite, dumps, routes):
@@ -1323,7 +1326,8 @@ def run(context):
     suite = Suite("package")
     dumps, out = context.dumps, context.out
     has = lambda *names: all(n in dumps.roms or n in dumps.cards for n in names)  # noqa: E731
-    routes = check_matrix(suite, dumps)
+    pins = Pins(suite, context.write_pins)
+    routes, boots = check_matrix(suite, dumps)
     if has("cdb104", "vcd"):
         check_without_skip(suite, dumps, routes)
     else:
@@ -1355,27 +1359,28 @@ def run(context):
     else:
         suite.skip("cdb105 a wait that never ends, a command's cycles, the providers, the subcode, the tray, the "
                    "pregap, the audio, the index, the state and the strobes: need cdb105.bin")
+    # The pinned totals, in pins/package.json.
     if dumps.complete and context.binutils:
-        suite.pin("cases", len(suite.cases), 68)
+        pins.total("cases", len(suite.cases))
     # Each profile's code: CDB105's blocks, 0x12 bytes more in CDB106's layout, the strap code's 22
     # for the 4 it replaces. The whole ROM, the code without a profile, fails it.
     for name in ROMS:
-        suite.pin(f"codeBytes-{name}", sum(end - start for start, end in strict.firmware_code(PROFILES[name])),
-                  0x9E44 if name in ("cdb106", "ygr022") else 0x9E32)
-    # The default run's instructions, seven more in CDB106 and YGR022 as at boot, and the overflows
-    # the clock adds over the card load. The skip at the idle loop moves none of them (CDB104's run
+        pins.total(f"codeBytes-{name}", sum(end - start for start, end in strict.firmware_code(PROFILES[name])))
+    # Instructions from reset to the signature. CDB106 and YGR022 take seven more. Then the default
+    # run's instructions, seven more in the two again, with the overflows the clock adds over the
+    # card load, 15 instructions each. The skip at the idle loop moves none of them (CDB104's run
     # without it): the idle loop runs through the interrupt controller's decision on a request, 10
     # instructions of it in each route.
     for name in ROMS:
         if name not in dumps.roms:
             continue
-        late = 7 if name in ("cdb106", "ygr022") else 0
-        for route, results, before, count, ready in (("vcdRoute", routes, 11_048_284, 21, has("vcd")),
-                                                      ("lifecycleRoute", lifecycle, 9_962_005, 19, context.binutils),
-                                                      ("moduleRoute", module, 10_037_245, 19, context.binutils)):
+        pins.total(f"boot-{name}", boots.get(name))
+        for route, results, ready in (("vcdRoute", routes, has("vcd")), ("lifecycleRoute", lifecycle, context.binutils),
+                                      ("moduleRoute", module, context.binutils)):
             if not ready:
                 continue
             instructions, taken = results.get(name, (None, None))
-            suite.pin(f"{route}-{name}", instructions, before + late + OVERFLOW_INSTRUCTIONS * count)
-            suite.pin(f"{route}Overflows-{name}", taken, count)
+            pins.total(f"{route}-{name}", instructions)
+            pins.total(f"{route}Overflows-{name}", taken)
+    pins.close()
     return [suite]

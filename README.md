@@ -46,7 +46,7 @@ instruction its cycles and lets the timers count them.
 
 ## Quick start
 
-With GNU Make, a C++20 compiler and Python 3.9 or later, and a CDB105 dump at `dumps/cdb105.bin`
+With GNU Make, a C++20 compiler and Python, and a CDB105 dump at `dumps/cdb105.bin`
 ([dumps/README.md](dumps/README.md)), from this folder:
 
 ```
@@ -1109,9 +1109,9 @@ The tests in `tests/emulator/` run hand-encoded SH-1 programs and need no ROM.
 
 ## The Python harness
 
-The `cdblock` package drives the library through ctypes. It needs Python 3.9 or later and nothing
-beyond its standard library. It loads the shared library from `build/`, or the file `CDBLOCK_LIB`
-names. The commands here run from this folder.
+The `cdblock` package drives the library through ctypes. It needs nothing beyond Python's standard
+library. It loads the shared library from `build/`, or the file `CDBLOCK_LIB` names. The commands
+here run from this folder.
 
 `cdblock.board.Board` is the C API as a Python object. This boots CDB105 to its idle loop and reads
 its answer to host command `01`, Get Hardware Info:
@@ -1272,12 +1272,38 @@ has that name, as on Windows.
   pregap, sectors written over an image, a tray closed on another image, a saved state's size and
   `--disc` on the command line.
 
+Five more run one area of the firmware's code each, with the events given by the test one at a
+time. A run is allowed its area's code, and the memory and the device registers that code writes,
+and each case's end and instruction count are pinned, with the area's instructions the cases
+reach. Two are special cases: `startup` is held to its code alone, and `idle` has no area and
+pins the state at the idle loop. A case's record says whether it runs from reset or enters a
+routine at its address. They run on CDB104 and CDB105, which share a layout. CDB106 and YGR022
+are left out: part of their code is at other addresses.
+
+- `startup`: reset to the first task, to the serial monitor with TEST grounded, read faults at
+  each of the self-tests' loads, each mask of the startup card test, the ROM sum and the task
+  record setup.
+- `idle`: reset to the idle loop, the state `event` and `transfer` start from: the CPU's registers
+  and the SHA-1 of the on-chip RAM and of the buffer RAM there.
+- `interface`: task 8's setup, its wait and the dispatch of a message through each entry of its
+  table.
+- `event`: a host command through IRQ6's handler: `ff`, `05`, `00` with each form of the status,
+  IRQ6 against the mask, and the handler's message post.
+- `transfer`: the TOC through `02` and the Q record through `20` over DMA channel 1 with `06`
+  ending the transfer, and sectors put with `64` and got with `61` at each sector length, with
+  `62` deleting sectors under a transfer.
+
 The run first names each dump that is missing or not the known one, then each test runs what the
 dumps there allow. The extension cases need the binutils `--extension` uses. Results go to
 `build/firmware-tests/`. `DUMPS=DIR` takes the dumps from another folder and
 `TESTS="decoder encoding"` runs some of the tests. Without Make, `python -m tests.firmware` runs
 them on the library `build/` holds, however it was built, with `--dumps DIR`, `--out DIR` and the
 tests' names. `make test` needs neither Python nor dumps.
+
+`decoder`, `package`, `image` and the five area tests keep the figures they pin in
+`tests/firmware/pins/`, a file for each result. A change to the library that moves one brings the
+file rewritten by `python -m tests.firmware --write-pins` with the test's name, which prints each
+figure that changed. A test that skipped something keeps the file's figures its run did not give.
 
 ## Licence
 
