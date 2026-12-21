@@ -1,0 +1,19 @@
+{
+ "cases": {
+  "reset-through-eight-waits": {"exitPc": "00004594", "instructions": 3600417, "traps": 8},
+  "clear-dirty-state": {"exitPc": "09070000", "instructions": 331, "traps": 0},
+  "entry-with-declared-ready-task5": {"exitPc": "00004594", "instructions": 383, "traps": 1},
+  "message-offset-0": {"exitPc": "0000f80a", "instructions": 41, "traps": 0},
+  "message-offset-4": {"exitPc": "0000a41c", "instructions": 41, "traps": 0},
+  "message-offset-8": {"exitPc": "0000f856", "instructions": 41, "traps": 0},
+  "message-offset-12": {"exitPc": "0000f8aa", "instructions": 41, "traps": 0},
+  "message-offset-16": {"exitPc": "0000f816", "instructions": 41, "traps": 0},
+  "message-offset-20": {"exitPc": "0000f88a", "instructions": 41, "traps": 0},
+  "message-offset-24": {"exitPc": "0a100000", "instructions": 41, "traps": 0},
+  "task8-disc-hook-before-dispatch": {"exitPc": "09076000", "instructions": 37, "traps": 0}
+ },
+ "totals": {
+  "distinctPcs": 31,
+  "unvisitedPcs": []
+ }
+}
