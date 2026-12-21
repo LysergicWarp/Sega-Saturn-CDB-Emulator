@@ -1337,14 +1337,14 @@ void Sh1::execute_one(uint16_t opcode) {
 void Sh1::LDCMSR(uint16_t opcode) {
     const uint32_t rn = reg_n(opcode);
     state.ea = state.r[rn];
-    state.sr = read_long(state.ea) & SH_FLAGS;
+    load_sr(read_long(state.ea));
     state.r[rn] += 4;
     test_irq = true;
 }
 
 /*  LDC     Rm,SR */
 void Sh1::LDCSR(uint16_t opcode) {
-    state.sr = state.r[reg_n(opcode)] & SH_FLAGS;
+    load_sr(state.r[reg_n(opcode)]);
     test_irq = true;
 }
 
@@ -1354,7 +1354,7 @@ void Sh1::RTE() {
     state.delay = read_long(state.ea);
     state.r[15] += 4;
     state.ea = state.r[15];
-    state.sr = read_long(state.ea) & SH_FLAGS;
+    load_sr(read_long(state.ea));
     state.r[15] += 4;
     test_irq = true;
 }

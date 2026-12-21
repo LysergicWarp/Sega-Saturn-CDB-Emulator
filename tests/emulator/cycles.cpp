@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <iterator>
 
 namespace
 {
@@ -775,6 +776,378 @@ void trace_shows_the_cycle()
     CHECK(rows[3] == "3\t00000400\taffe\t000000f0\t0f001000\t00000000\t3");
 }
 
+// The whole log, in order.
+std::vector<cdblock_log_entry> entries(const Board &b)
+{
+    std::vector<cdblock_log_entry> out(cdblock_log_count(b));
+    for (size_t i = 0; i < out.size(); ++i)
+        cdblock_log_get(b, i, &out[i]);
+    return out;
+}
+
+void log_carries_the_cycle()
+{
+    const Program p = entry_program({70, 80});
+    {
+        // An entry a caller's event makes carries the clock's cycle then: IRQ6's request as the
+        // host's command raises it, at its level.
+        Board b(p, &clocked);
+        unmask(b);
+        CHECK(b.run(10) == CDBLOCK_EXIT_BUDGET);
+        CHECK(cdblock_host_command(b, host_command) == 0);
+        const auto requests = b.log(CDBLOCK_LOG_INTERRUPT_REQUEST);
+        CHECK(requests.size() == 1 && requests[0].cycle == 10 && cdblock_clock_cycles(b) == 10);
+        CHECK(requests.size() == 1 && requests[0].value == 70 && requests[0].address == 6);
+        // A clone's log keeps each entry's cycle.
+        Board copy(cdblock_clone(b));
+        const auto copied = copy.log(CDBLOCK_LOG_INTERRUPT_REQUEST);
+        CHECK(copied.size() == 1 && copied[0].cycle == 10);
+    }
+    {
+        // In a clock advance an entry carries its own cycle, not the advance's end: ITU0's match
+        // ten cycles into it.
+        Board b(p, &clocked);
+        unmask(b);
+        match_in_ten(b);
+        CHECK(cdblock_clock_advance(b, 25) == 0 && cdblock_clock_cycles(b) == 25);
+        const auto requests = b.log(CDBLOCK_LOG_INTERRUPT_REQUEST);
+        CHECK(requests.size() == 1 && requests[0].cycle == 10 && requests[0].value == 80 && requests[0].address == 5);
+    }
+    {
+        // Inside an instruction an entry carries the cycle the instruction has reached. STC.L
+        // GBR,@-R3 from the on-chip ROM takes three states: its fetch, its write and one more. The
+        // watched write's entry has the cycle its bus cycle ends at.
+        Program stc;
+        stc.op(0x4313);
+        stc.sled();
+        Board b(stc, &clocked);
+        cdblock_cpu cpu = b.cpu();
+        cpu.r[3] = ram + 8;
+        cdblock_set_cpu(b, &cpu);
+        cdblock_add_watch(b, ram + 4, ram + 8);
+        CHECK(b.run(1) == CDBLOCK_EXIT_BUDGET && cdblock_clock_cycles(b) == 3);
+        const auto writes = b.log(CDBLOCK_LOG_WRITE);
+        CHECK(writes.size() == 1 && writes[0].address == ram + 4 && writes[0].cycle == 2);
+    }
+    {
+        // An exception's entry carries the cycle its entry starts at: the address error of the
+        // load at 0x402 is taken at cycle 2, and its entry's nine states follow.
+        Program error = entry_program({9});
+        error.org(0x402);
+        error.op(load_l);
+        Board b(error, &clocked);
+        cdblock_cpu cpu = b.cpu();
+        cpu.r[1] = ram + 1;
+        cdblock_set_cpu(b, &cpu);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_clock_cycles(b) == 2 + 9);
+        const auto e = b.log(CDBLOCK_LOG_EXCEPTION);
+        CHECK(e.size() == 1 && e[0].value == 9 && e[0].cycle == 2);
+    }
+    {
+        // Without the clock every entry's cycle is 0.
+        Board b(p);
+        unmask(b);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(cdblock_host_command(b, host_command) == 0);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP);
+        const auto all = entries(b);
+        CHECK(all.size() == 3);
+        for (const auto &e : all)
+            CHECK(e.cycle == 0);
+    }
+}
+
+void interrupt_logged_at_its_boundary()
+{
+    constexpr uint32_t stack = 0x09000800;
+    for (const bool dram_stack : {false, true})
+    {
+        // IRQ6's request at cycle 10 is accepted at the boundary four cycles on. The interrupt's
+        // entry and its mask's carry that cycle, whatever the entry's own accesses take after it:
+        // nine states with the stack in on-chip RAM, eighteen with it in the buffer DRAM.
+        const Program p = entry_program({70});
+        Board b(p, &clocked);
+        firmware_bsc(b);
+        unmask(b);
+        if (dram_stack)
+        {
+            cdblock_cpu cpu = b.cpu();
+            cpu.r[15] = stack;
+            cdblock_set_cpu(b, &cpu);
+        }
+        cdblock_add_stop(b, entry_handler);
+        CHECK(b.run(10) == CDBLOCK_EXIT_BUDGET);
+        CHECK(cdblock_host_command(b, host_command) == 0);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_clock_cycles(b) == 14 + (dram_stack ? 18u : 9u));
+        const auto all = entries(b);
+        CHECK(all.size() == 3);
+        if (all.size() != 3)
+            continue;
+        CHECK(all[0].kind == CDBLOCK_LOG_INTERRUPT_REQUEST && all[0].cycle == 10);
+        CHECK(all[1].kind == CDBLOCK_LOG_INTERRUPT && all[1].value == 70 && all[1].cycle == 14);
+        // The accepted level is the mask from the same cycle.
+        CHECK(all[2].kind == CDBLOCK_LOG_INTERRUPT_MASK && all[2].address == 0 && all[2].value == 6 &&
+              all[2].cycle == 14);
+    }
+    {
+        // Out of SLEEP the boundary is the controller's decision, before the wake-up's three
+        // states.
+        Program p = entry_program({70});
+        p.org(0x400);
+        p.sleep();
+        Board b(p, &clocked);
+        unmask(b);
+        cdblock_add_stop(b, entry_handler);
+        CHECK(b.run() == CDBLOCK_EXIT_SLEEP && cdblock_clock_cycles(b) == 3);
+        CHECK(cdblock_host_command(b, host_command) == 0);
+        CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_clock_cycles(b) == 3 + 4 + 3 + 9);
+        const auto e = b.log(CDBLOCK_LOG_INTERRUPT);
+        CHECK(e.size() == 1 && e[0].cycle == 7);
+    }
+}
+
+void request_held_off_by_the_mask()
+{
+    // IRQ6 at level 6 requests at cycle 10 under a mask of 6. The LDC at 0x42a lowers the mask at
+    // cycle 21, the boundary after it accepts nothing (Table 4.9), and the one after the next NOP
+    // accepts the request, at cycle 23.
+    Program p;
+    for (unsigned i = 0; i < 20; ++i)
+        p.nop();
+    p.mov(0, 0);
+    p.ldc_sr(0);
+    p.sled();
+    p.vector(70, entry_handler);
+    Board b(p, &clocked);
+    unmask(b);
+    cdblock_cpu cpu = b.cpu();
+    cpu.sr = 0x60;
+    cdblock_set_cpu(b, &cpu);
+    cdblock_add_stop(b, entry_handler);
+    CHECK(b.run(10) == CDBLOCK_EXIT_BUDGET && cdblock_clock_cycles(b) == 10);
+    CHECK(cdblock_host_command(b, host_command) == 0);
+    CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_clock_cycles(b) == 23 + 9);
+    const auto all = entries(b);
+    CHECK(all.size() == 4);
+    if (all.size() != 4)
+        return;
+    CHECK(all[0].kind == CDBLOCK_LOG_INTERRUPT_REQUEST && all[0].cycle == 10);
+    CHECK(all[1].kind == CDBLOCK_LOG_INTERRUPT_MASK && all[1].address == 6 && all[1].value == 0 && all[1].cycle == 21);
+    CHECK(all[2].kind == CDBLOCK_LOG_INTERRUPT && all[2].cycle == 23);
+    CHECK(all[3].kind == CDBLOCK_LOG_INTERRUPT_MASK && all[3].address == 0 && all[3].value == 6 && all[3].cycle == 23);
+}
+
+void requests_as_the_controller_sees_them()
+{
+    const Program p = entry_program({70, 80});
+    const auto requests = [](const Board &b) { return b.log(CDBLOCK_LOG_INTERRUPT_REQUEST); };
+    {
+        // A flag set while its enable is clear requests as the enable is set.
+        Board b(p, &clocked);
+        unmask(b);
+        CHECK(b.run(5) == CDBLOCK_EXIT_BUDGET);
+        CHECK(cdblock_timer_compare(b, 0, 0) == 0 && requests(b).empty());
+        CHECK(b.run(5) == CDBLOCK_EXIT_BUDGET);
+        b.write(0x05ffff06, 1, 0x01); // TIER0: IMIEA
+        CHECK(requests(b).size() == 1 && requests(b)[0].value == 80 && requests(b)[0].cycle == 10);
+        // Set again before it was cleared, the flag requests nothing new.
+        CHECK(cdblock_timer_compare(b, 0, 0) == 0 && requests(b).size() == 1);
+        // Cleared and set, it requests again.
+        b.read(0x05ffff07, 1);
+        b.write(0x05ffff07, 1, 0xfe);
+        CHECK(cdblock_timer_compare(b, 0, 0) == 0 && requests(b).size() == 2);
+    }
+    {
+        // A source at level 0 requests with level 0, and the controller masks it.
+        Board b(p, &clocked);
+        unmask(b);
+        b.write(0x05ffff88, 2, 0x0000); // IPRC: ITU0 at 0
+        b.write(0x05ffff06, 1, 0x01);
+        CHECK(cdblock_timer_compare(b, 0, 0) == 0);
+        CHECK(requests(b).size() == 1 && requests(b)[0].value == 80 && requests(b)[0].address == 0);
+        CHECK(b.run(20) == CDBLOCK_EXIT_BUDGET && b.log(CDBLOCK_LOG_INTERRUPT).empty());
+    }
+    {
+        // A request withdrawn before it is accepted has its entry and no interrupt's.
+        Board b(p, &clocked);
+        unmask(b);
+        CHECK(cdblock_host_command(b, host_command) == 0);
+        CHECK(b.run(3) == CDBLOCK_EXIT_BUDGET);
+        b.write(0x0a000004, 2, 0x0000); // the command flag cleared
+        CHECK(b.run(20) == CDBLOCK_EXIT_BUDGET);
+        CHECK(requests(b).size() == 1 && requests(b)[0].value == 70 && b.log(CDBLOCK_LOG_INTERRUPT).empty());
+    }
+}
+
+void mask_changes()
+{
+    // Each load of SR that changes the mask has its entry, with the level before and after. The
+    // LDC that raises the mask and the one that lowers it, both at longword addresses and ten
+    // one-cycle instructions apart, log ten cycles apart.
+    Program p;
+    p.mov(0x50, 1);
+    p.mov(0, 0);
+    p.ldc_sr(0); // 0x404: 15 to 0
+    p.nop();
+    p.ldc_sr(1); // 0x408: 0 to 5
+    for (unsigned i = 0; i < 9; ++i)
+        p.nop();
+    p.ldc_sr(0); // 0x41c: 5 to 0
+    p.mov(1, 2);
+    p.ldc_sr(2);  // the level kept, T set
+    p.op(0x4307); // LDC.L @R3+,SR: 0 to 3
+    p.sled();
+    Board b(p, &clocked);
+    const uint8_t stored[4] = {0, 0, 0, 0x30};
+    cdblock_poke(b, ram, stored, sizeof stored);
+    cdblock_cpu cpu = b.cpu();
+    cpu.r[3] = ram;
+    cdblock_set_cpu(b, &cpu);
+    CHECK(b.run(20) == CDBLOCK_EXIT_BUDGET && b.cpu().sr == 0x30);
+    // The reset's mask of 15 and cdblock_set_cpu logged nothing.
+    const auto all = entries(b);
+    CHECK(all.size() == 4);
+    if (all.size() != 4)
+        return;
+    for (const auto &e : all)
+        CHECK(e.kind == CDBLOCK_LOG_INTERRUPT_MASK);
+    CHECK(all[0].address == 15 && all[0].value == 0 && all[0].pc == 0x404);
+    CHECK(all[1].address == 0 && all[1].value == 5 && all[1].pc == 0x408);
+    CHECK(all[2].address == 5 && all[2].value == 0 && all[2].pc == 0x41c && all[2].cycle == all[1].cycle + 10);
+    CHECK(all[3].address == 0 && all[3].value == 3);
+}
+
+void interrupt_and_rte_log_the_mask()
+{
+    // An accepted interrupt logs its entry and then the mask's change to its level, at one cycle.
+    // The handler's RTE logs the mask's return.
+    Program p;
+    p.poke_w(0x05ffff86, 0x0060); // IPRB: IRQ6 at 6
+    p.poke_w(0x0a000008, 0x0001); // the command flag enabled
+    p.mov(0, 0);
+    p.ldc_sr(0);
+    p.nop();
+    const uint32_t loop = p.loop();
+    p.pool();
+    const uint32_t handler = p.here();
+    p.poke_w(0x0a000004, 0x0000); // clears the command flag
+    const uint32_t back = p.here();
+    p.rte();
+    p.nop();
+    p.pool();
+    p.vector(70, handler);
+    Board b(p, &clocked);
+    cdblock_add_stop(b, loop);
+    CHECK(b.run() == CDBLOCK_EXIT_STOP);
+    cdblock_clear_stops(b);
+    cdblock_add_stop(b, back);
+    CHECK(cdblock_host_command(b, host_command) == 0);
+    CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == back);
+    // RTE and its slot.
+    CHECK(b.resume(2) == CDBLOCK_EXIT_BUDGET && b.cpu().pc == loop);
+    const auto all = entries(b);
+    CHECK(all.size() == 5);
+    if (all.size() != 5)
+        return;
+    CHECK(all[0].kind == CDBLOCK_LOG_INTERRUPT_MASK && all[0].address == 15 && all[0].value == 0);
+    CHECK(all[1].kind == CDBLOCK_LOG_INTERRUPT_REQUEST && all[1].value == 70);
+    CHECK(all[2].kind == CDBLOCK_LOG_INTERRUPT && all[2].value == 70 && all[2].address == handler);
+    CHECK(all[3].kind == CDBLOCK_LOG_INTERRUPT_MASK && all[3].address == 0 && all[3].value == 6);
+    CHECK(all[3].cycle == all[2].cycle);
+    CHECK(all[4].kind == CDBLOCK_LOG_INTERRUPT_MASK && all[4].address == 6 && all[4].value == 0 && all[4].pc == back);
+    CHECK(all[4].cycle > all[3].cycle);
+}
+
+// ITU3 captures the strobe and requests IMIB3 at level 5. The handler at entry_handler answers it:
+// SSR0 read and then written 0, which clears TDRE and starts the transfer.
+constexpr uint32_t ssr0 = 0x05fffec4;
+
+Program strobe_program(uint32_t &answered)
+{
+    Program p = entry_program({93});
+    p.org(entry_handler);
+    p.li(1, ssr0);
+    p.nop();
+    p.op(0x6010); // MOV.B @R1,R0
+    p.mov(0, 0);
+    p.op(0x2100); // MOV.B R0,@R1
+    answered = p.here();
+    p.loop();
+    p.pool();
+    return p;
+}
+
+void strobe_board(const Board &b)
+{
+    sci0(b);
+    b.write(0x05ffff8a, 2, 0x0500); // IPRD: ITU3 at 5
+    b.write(0x05ffff24, 1, 0x02);   // TIER3: IMIEB
+    cdblock_cpu cpu = b.cpu();
+    cpu.sr = 0;
+    cdblock_set_cpu(b, &cpu);
+    const uint8_t link_frame[13] = {};
+    CHECK(cdblock_drive_select(b, CDBLOCK_DRIVE_FED) == 0 && cdblock_drive_feed_link_frame(b, link_frame) == 0);
+    CHECK(cdblock_drive_turn(b) == 1);
+}
+
+void strobe_and_its_answer()
+{
+    // The fed drive's strobe at cycle 10 requests IMIB3 there. Under one-cycle instructions the
+    // boundary three cycles on accepts it and the entry takes nine. The handler's literal load
+    // takes two cycles and its NOP one. Its read of SSR0 at a longword address takes four, the
+    // fetch's bus cycle and the register's three states, its MOV one, and its store to SSR0 four
+    // again, the write last. So the byte goes out 10 + 3 + 9 + 12 cycles in, 24 after its strobe.
+    uint32_t answered = 0;
+    const Program p = strobe_program(answered);
+    Board b(p, &clocked);
+    strobe_board(b);
+    cdblock_add_stop(b, answered);
+    CHECK(b.run(10) == CDBLOCK_EXIT_BUDGET && cdblock_clock_cycles(b) == 10);
+    CHECK(cdblock_link_step(b) == 1);
+    CHECK(b.run() == CDBLOCK_EXIT_STOP && b.cpu().pc == answered);
+    const auto strobes = b.log(CDBLOCK_LOG_LINK_STROBE), sent = b.log(CDBLOCK_LOG_LINK_SENT);
+    const auto requests = b.log(CDBLOCK_LOG_INTERRUPT_REQUEST);
+    CHECK(strobes.size() == 1 && strobes[0].value == 1 && strobes[0].cycle == 10);
+    CHECK(requests.size() == 1 && requests[0].value == 93 && requests[0].address == 5 && requests[0].cycle == 10);
+    CHECK(sent.size() == 1 && sent[0].cycle == strobes[0].cycle + 24);
+    CHECK(cdblock_clock_cycles(b) == 10 + 24);
+    // The next strobe finds IMFB3 still set: it has its entry and no request.
+    CHECK(cdblock_link_step(b) == 2);
+    CHECK(b.log(CDBLOCK_LOG_LINK_STROBE).size() == 2 && b.log(CDBLOCK_LOG_LINK_STROBE)[1].value == 2);
+    size_t captures = 0;
+    for (const auto &e : b.log(CDBLOCK_LOG_INTERRUPT_REQUEST))
+        captures += e.value == 93;
+    CHECK(captures == 1);
+}
+
+void log_kinds_for_time()
+{
+    // With the three kinds left out the log keeps none of them, and the trace still has them.
+    uint32_t answered = 0;
+    const Program p = strobe_program(answered);
+    Board b(p, &clocked);
+    const std::string path = (std::filesystem::temp_directory_path() / "cdblock-log-time-trace.txt").string();
+    CHECK(cdblock_trace_open(b, path.c_str()) == 0);
+    cdblock_log_kinds(
+        b, ~(1u << CDBLOCK_LOG_LINK_STROBE | 1u << CDBLOCK_LOG_INTERRUPT_REQUEST | 1u << CDBLOCK_LOG_INTERRUPT_MASK));
+    strobe_board(b);
+    cdblock_add_stop(b, answered);
+    CHECK(cdblock_link_step(b) == 1);
+    CHECK(b.run() == CDBLOCK_EXIT_STOP);
+    cdblock_trace_close(b);
+    CHECK(b.log(CDBLOCK_LOG_LINK_STROBE).empty() && b.log(CDBLOCK_LOG_INTERRUPT_REQUEST).empty() &&
+          b.log(CDBLOCK_LOG_INTERRUPT_MASK).empty());
+    CHECK(b.log(CDBLOCK_LOG_INTERRUPT).size() == 1 && b.log(CDBLOCK_LOG_LINK_SENT).size() == 1);
+    std::ifstream file(path);
+    const std::string trace((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    file.close();
+    std::filesystem::remove(path);
+    CHECK(contains(trace, "# log 19 05fffec3 00000001"));
+    CHECK(contains(trace, "# log 20 00000005 0000005d"));
+    CHECK(contains(trace, "# log 21 00000000 00000005"));
+}
+
 }
 
 const std::vector<Test> cycle_tests = {
@@ -796,4 +1169,12 @@ const std::vector<Test> cycle_tests = {
     {"cycles: a run with its budget in cycles", budget_in_cycles},
     {"cycles: a saved state counts as its board", state_keeps_the_cycles},
     {"cycles: the trace's cycle column", trace_shows_the_cycle},
+    {"log: an entry's cycle", log_carries_the_cycle},
+    {"log: an interrupt at the boundary that accepts it", interrupt_logged_at_its_boundary},
+    {"log: a request held off by SR's mask", request_held_off_by_the_mask},
+    {"log: requests as the interrupt controller sees them", requests_as_the_controller_sees_them},
+    {"log: the interrupt mask's changes", mask_changes},
+    {"log: an interrupt's and its RTE's mask", interrupt_and_rte_log_the_mask},
+    {"log: a strobe and the byte sent in answer", strobe_and_its_answer},
+    {"log: the three kinds left out", log_kinds_for_time},
 };

@@ -9,7 +9,7 @@ from collections import namedtuple
 
 from . import binding as b
 
-LogEntry = namedtuple("LogEntry", "kind pc address value size instruction text")
+LogEntry = namedtuple("LogEntry", "kind pc address value size instruction cycle text")
 # Bytes in a raw sector, sync and header included, and symbols in a sector's subcode.
 RAW_SECTOR = 2352
 SUBCODE = 96
@@ -562,7 +562,7 @@ class Board:
             self._ok(self.lib.cdblock_log_get(self.handle, index, ctypes.byref(entry)))
             if kind is None or entry.kind == kind:
                 entries.append(LogEntry(entry.kind, entry.pc, entry.address, entry.value, entry.size,
-                                        entry.instruction, (entry.text or b"").decode()))
+                                        entry.instruction, entry.cycle, (entry.text or b"").decode()))
         return entries
 
     def clear_log(self):

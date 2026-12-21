@@ -50,6 +50,8 @@ known revision: strict, the clock skipping on at the profile's idle loop.
 - A state on CDB105: saved during a read through 10 and loaded into a new board, which ends the
   read as the first board does and gives the host the same sectors. A board with another drive
   refuses it.
+- A paused drive's link frames in the log on CDB105: every strobe has its entry, 13 a frame, each
+  followed by the byte the SH-1 sends in answer, later on the clock and before the next strobe.
 
 The only device events raised here are the host's commands and transfers. The card, the timers and
 the drive act on their own.
@@ -101,6 +103,8 @@ WRITTEN, REPLACED = b"written".ljust(DATA, b"\0"), b"replaced".ljust(DATA, b"\0"
 AUDIO_TRACK, AUDIO_START = 0x01, 20_000
 PLAY_FRAME_ADDRESS, PLAY_SECTORS, SUBCODE_MARGIN = 20_100, 40, 16
 SECTOR_CYCLES = 266_667
+# The paused drive's link frames the strobe case idles through, one each half a sector period.
+STROBE_FRAMES = 20
 # What these plays return, pinned as the runs have it on the drive's default settings: four packs
 # for each sector played, the first 11 packs before the one that starts the subcode of the play's
 # first sector. The runs are deterministic.
@@ -337,6 +341,48 @@ def check_command_cycles(suite, dumps):
         case.check(low * instructions <= cycles <= high * instructions,
                    f"{cycles} cycles in {instructions} instructions, {cycles / instructions:.3f} each")
         case.info["instructions"], case.info["cycles"] = instructions, cycles
+    except (RunError, EmulatorError) as error:
+        case.check(False, f"failed: {error}")
+    bd.close()
+
+
+def check_strobes(suite, dumps):
+    """A paused drive's link frames on CDB105, from the log: each strobe of a frame has its entry,
+    numbered from 1 to 13, and the byte the SH-1 sends in answer follows it before the next strobe."""
+    case = suite.case("cdb105 strobes in the log")
+    profile = PROFILES["cdb105"]
+    image = dumps.rom("cdb105")
+    bd = board(image, flags=HARNESS_FLAGS)
+    strict.apply(bd, profile, None)
+    host = Host(bd, idle=profile.IDLE)
+    try:
+        host.boot()
+        Drive(host).insert(Disc(image))
+        mark = bd.log_count()
+        idle_for(host, STROBE_FRAMES * SECTOR_CYCLES // 2, "a paused drive's link frames")
+        link = [e for e in bd.log(None, mark) if e.kind in (binding.LOG_LINK_STROBE, binding.LOG_LINK_SENT)]
+        # From a link frame's first strobe to the last byte sent: the window may cut a frame at
+        # either end.
+        first = next((i for i, e in enumerate(link) if e.kind == binding.LOG_LINK_STROBE and e.value == 1), len(link))
+        link = link[first:]
+        link = link[:len(link) - len(link) % 26]
+        frames = len(link) // 26
+        case.check(frames >= STROBE_FRAMES - 2, f"{frames} whole link frames in the window")
+        late = 0
+        for i in range(0, len(link), 2):
+            strobe, sent = link[i], link[i + 1]
+            number = i // 2 % 13 + 1
+            ok = case.check(strobe.kind == binding.LOG_LINK_STROBE and strobe.value == number,
+                            f"entry {i}: strobe {number} expected")
+            ok = ok and case.check(sent.kind == binding.LOG_LINK_SENT and sent.cycle > strobe.cycle,
+                                   f"entry {i + 1}: the byte sent after strobe {number}")
+            if not ok:
+                break
+            late = max(late, sent.cycle - strobe.cycle)
+            if i + 2 < len(link):
+                case.check(sent.cycle < link[i + 2].cycle, f"entry {i + 1}: sent before the next strobe")
+        case.check(not bd.log(binding.LOG_LINK_MISSED, mark), "no transfer missed")
+        case.info["frames"], case.info["latestAnswer"] = frames, late
     except (RunError, EmulatorError) as error:
         case.check(False, f"failed: {error}")
     bd.close()
@@ -1301,11 +1347,12 @@ def run(context):
         check_audio(suite, dumps)
         check_index(suite, dumps)
         check_state(suite, dumps)
+        check_strobes(suite, dumps)
     else:
         suite.skip("cdb105 a wait that never ends, a command's cycles, the providers, the subcode, the tray, the "
-                   "pregap, the audio, the index and the state: need cdb105.bin")
+                   "pregap, the audio, the index, the state and the strobes: need cdb105.bin")
     if dumps.complete and context.binutils:
-        suite.pin("cases", len(suite.cases), 67)
+        suite.pin("cases", len(suite.cases), 68)
     # Each profile's code: CDB105's blocks, 0x12 bytes more in CDB106's layout, the strap code's 22
     # for the 4 it replaces. The whole ROM, the code without a profile, fails it.
     for name in ROMS:

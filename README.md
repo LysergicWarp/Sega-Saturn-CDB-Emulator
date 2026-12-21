@@ -426,12 +426,33 @@ The [CD-block SH-1 demo](https://github.com/LysergicWarp/Sega-Saturn-CDblock-SH1
   link bytes sent, words reaching the card's ports, the disc drive's commands, reports and sectors,
   bytes SCI1 sent and bytes from its line it did not take, interrupts and exceptions entered, and
   the violations of a lenient run. `cdblock_add_watch` adds the CPU's accesses to a range.
+- Each entry carries the clock's cycle as it was made, 0 without the clock. Three kinds give a
+  run's waits their start and their bounds:
+  - `CDBLOCK_LOG_LINK_STROBE`: each strobe of the drive, numbered within its link frame. The
+    `CDBLOCK_LOG_LINK_SENT` after it is the SH-1's answer, so the two cycles give how late the
+    answer came.
+  - `CDBLOCK_LOG_INTERRUPT_REQUEST`: an interrupt request as it rises, with its vector and
+    priority level. The `CDBLOCK_LOG_INTERRUPT` of that vector after it gives how long the request
+    waited.
+  - `CDBLOCK_LOG_INTERRUPT_MASK`: SR's interrupt mask as it changes, with the level before and
+    after, so the entries bound every stretch with interrupts held off at a level, whether or not
+    a request fell inside it.
+- An entry an instruction makes carries the cycle the instruction has reached: past its fetch, and
+  past the data access that made the entry. An interrupt's entry and the mask entry that follows
+  it carry the cycle of the boundary that accepted the interrupt, before the entry's own states.
+- A request is what the interrupt controller sees: a module's flag with its enable bit set, or an
+  IRQ line as ICR senses it. A flag set while its enable is clear is logged as the enable is set,
+  and a flag set again before it was cleared logs nothing. A source at priority level 0 is logged
+  with level 0 and is never accepted (Hardware Manual, section 5.2, printed 70).
+- The mask's entries come from `LDC Rm,SR`, `LDC.L @Rm+,SR`, `RTE` and an accepted interrupt,
+  where the level changes. A reset, which sets the mask to 15, `cdblock_set_cpu` and
+  `cdblock_state_load` log nothing.
 - `cdblock_trace_open` writes a text trace: a row for each instruction as it starts, with the
   clock's cycle, and one for each log entry, interrupt, exception and the error that fails the
   board.
 - `cdblock_log_kinds` chooses the kinds the log keeps. Every word the SH-1 sends the host is an
-  entry, so a host that runs a game keeps only the kinds it reads. The trace still writes every
-  kind.
+  entry, and so are every strobe, interrupt request and change of the mask, so a host that runs a
+  game keeps only the kinds it reads. The trace still writes every kind.
 - `cdblock_host_response_word` lets a host read the response registers one at a time.
 - `cdblock_coverage` lists the PCs that have executed in a range, by canonical address.
 - `cdblock_clone` makes a new board in another's state, so a caller can go on from one state more

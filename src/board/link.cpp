@@ -73,6 +73,7 @@ unsigned Link::step()
     if (k <= n)
     {
         sync = strobes[k - 1].comsync;
+        board->log(LogKind::LinkStrobe, TDR0_ADDRESS, k);
         board->sh7034().pin_pulse(3, true); // COMREQ, input capture B of ITU3
     }
     else

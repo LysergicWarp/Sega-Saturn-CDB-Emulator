@@ -834,6 +834,7 @@ void Board::entry_started(bool illegal, uint32_t pc, bool woke)
 {
     if (!options.clock)
         return;
+    entry_cycle = sh7034_.cycles();
     if (woke)
         advance(wake_states);
     if (illegal)
@@ -859,12 +860,16 @@ void Board::entry_completed()
     advance(entry_states);
 }
 
-void Board::interrupt_accepted(unsigned vector, unsigned level)
+void Board::interrupt_accepted(unsigned vector, unsigned level, unsigned mask)
 {
     sh7034_.interrupt_accepted(vector);
     pipeline_.flush();
-    log(LogKind::Interrupt, cpu.state.pc, vector);
+    // Both entries carry the cycle of the boundary that accepted the interrupt, before the entry's
+    // own states. The accepted level is the mask from here (section 5.4.1).
+    const uint64_t cycle = options.clock ? entry_cycle : 0;
+    log_at(cycle, LogKind::Interrupt, cpu.state.pc, vector);
     logbook_.trace_interrupt(vector, level);
+    log_at(cycle, LogKind::InterruptMask, mask, level);
 }
 
 void Board::exception_entered(unsigned vector)

@@ -249,9 +249,10 @@ bool Sh1::accept_interrupt()
     port->write32(state.r[15], state.sr);
     state.r[15] -= 4;
     port->write32(state.r[15], state.pc);
+    const unsigned mask = (state.sr & SH_I) >> 4;
     state.sr = (state.sr & ~uint32_t(SH_I)) | (level << 4);
     state.pc = port->read32(state.vbr + 4 * vector);
-    port->interrupt_accepted(vector, level);
+    port->interrupt_accepted(vector, level, mask);
     port->entry_completed();
     return true;
 }

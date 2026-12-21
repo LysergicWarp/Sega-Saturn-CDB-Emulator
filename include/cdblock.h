@@ -120,6 +120,22 @@ typedef struct cdblock_cpu
 #define CDBLOCK_LOG_SERIAL_LOST 17
 /* An audio sector the disc drive played: frame address in address, the drive's speed in value. */
 #define CDBLOCK_LOG_DRIVE_AUDIO 18
+/* A strobe the disc drive or the fed drive raised: value is its number in the link frame, from 1.
+ * The byte the SH-1 sends in answer follows as CDBLOCK_LOG_LINK_SENT. */
+#define CDBLOCK_LOG_LINK_STROBE 19
+/* An interrupt request as it rises: vector in value, its priority level then in address.
+ * - A request is what the interrupt controller sees: an on-chip module's flag with its enable bit
+ *   set, or an IRQ line as ICR senses it. A flag set while its enable is clear is logged as the
+ *   enable is set.
+ * - One entry a rise. A flag set again before it was cleared logs nothing.
+ * - A source at priority level 0 is logged with level 0. The controller masks it, so no
+ *   CDBLOCK_LOG_INTERRUPT follows. Neither does one for a request that ends before it is accepted. */
+#define CDBLOCK_LOG_INTERRUPT_REQUEST 20
+/* SR's interrupt mask as it changes: the new level in value, the level before in address.
+ * - Logged for LDC Rm,SR, LDC.L @Rm+,SR and RTE where they change the level, and for an accepted
+ *   interrupt, after its CDBLOCK_LOG_INTERRUPT.
+ * - A reset, which sets the mask to 15, cdblock_set_cpu and cdblock_state_load log nothing. */
+#define CDBLOCK_LOG_INTERRUPT_MASK 21
 
 typedef struct cdblock_log_entry
 {
@@ -129,7 +145,14 @@ typedef struct cdblock_log_entry
     uint32_t kind, pc, address, value;
     uint32_t size;        /* bytes, for watched accesses */
     uint64_t instruction; /* instructions executed since reset */
-    const char *text;     /* valid until the log is cleared or the board destroyed */
+    /* The clock's cycle as the entry was made, 0 without CDBLOCK_CLOCK.
+     * - An entry an instruction makes carries the cycle the instruction has reached: past its fetch,
+     *   and past the data access that made the entry. The instruction's other states follow it.
+     * - An interrupt's and an exception's entry carry the cycle their entry starts at, before its
+     *   own states. For an interrupt that is the boundary that accepted it, before the states of a
+     *   wake-up from SLEEP, and its CDBLOCK_LOG_INTERRUPT_MASK carries the same cycle. */
+    uint64_t cycle;
+    const char *text; /* valid until the log is cleared or the board destroyed */
 } cdblock_log_entry;
 
 /* The ROM is 64 KB. The new board has been reset, with memory cleared. */
@@ -594,7 +617,9 @@ CDBLOCK_EXPORT void cdblock_clear_coverage(cdblock_board *board);
 
 /* Log and trace. cdblock_log_kinds sets the kinds the log keeps, bit n for kind n, as
  * 1u << CDBLOCK_LOG_HOST_FLAGS: all of them unless set, through the board's reset. Entries of the
- * others are dropped, and the trace still writes them.
+ * others are dropped, and the trace still writes them. CDBLOCK_LOG_LINK_STROBE,
+ * CDBLOCK_LOG_INTERRUPT_REQUEST and CDBLOCK_LOG_INTERRUPT_MASK add several entries to each of the
+ * drive's strobes and to each interrupt, so a caller that does not read them leaves them out.
  *
  * The trace is text: a header row, then a tab-separated row for each instruction as it starts, its
  * number since reset in decimal, then in hex its PC, opcode, SR, R15 and PR, then the clock's cycle

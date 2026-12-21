@@ -189,9 +189,11 @@ class Board final : public Sh1Port, public DrivePort
     {
         return logbook_;
     }
+    // An entry carries the clock's cycle as it is made: inside an instruction the cycle the
+    // instruction has reached, past its fetch and the data access that made the entry.
     void log(LogKind kind, uint32_t address, uint32_t value, std::string text = {}, unsigned size = 0)
     {
-        logbook_.add({kind, current_pc, address, value, size, executed, std::move(text)});
+        log_at(options.clock ? sh7034_.cycles() : 0, kind, address, value, std::move(text), size);
     }
 
     // For the devices, grouped by the device that asks. All of them log through log(), and the
@@ -305,7 +307,11 @@ class Board final : public Sh1Port, public DrivePort
     void executing(uint32_t pc, uint16_t opcode, bool slot) override;
     void completed(bool branched) override;
     unsigned interrupt_request(unsigned &vector) override;
-    void interrupt_accepted(unsigned vector, unsigned level) override;
+    void interrupt_accepted(unsigned vector, unsigned level, unsigned mask) override;
+    void mask_changed(unsigned before, unsigned after) override
+    {
+        log(LogKind::InterruptMask, before, after);
+    }
     void exception_entered(unsigned vector) override;
     void entry_started(bool illegal, uint32_t pc, bool woke) override;
     void entry_completed() override;
@@ -383,6 +389,9 @@ class Board final : public Sh1Port, public DrivePort
     bool timing = false, in_slot = false, entering = false;
     // The address of what is being timed: the instruction, or the illegal one of an entry.
     uint32_t timed_pc = 0;
+    // The cycle at which the entry under way started, before its own states: for an interrupt the
+    // boundary that accepted it, which its log entries carry.
+    uint64_t entry_cycle = 0;
     Sh7034 sh7034_;
     Interface iface;
     Card card_;
@@ -412,6 +421,11 @@ class Board final : public Sh1Port, public DrivePort
     std::string fault_text;
     Exit exit_reason = Exit::Error;
 
+    void log_at(uint64_t cycle, LogKind kind, uint32_t address, uint32_t value, std::string text = {},
+                unsigned size = 0)
+    {
+        logbook_.add({kind, current_pc, address, value, size, executed, cycle, std::move(text)});
+    }
     uint32_t load(uint32_t address, unsigned size, Master master);
     void store(uint32_t address, unsigned size, uint32_t value, Master master);
     // The address an access goes to: a CPU access on an address error raises it (Table 4.5).
