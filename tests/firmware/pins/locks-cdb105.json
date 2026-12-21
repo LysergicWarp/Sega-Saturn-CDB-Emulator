@@ -1,0 +1,39 @@
+{
+ "cases": {
+  "take-free-owner-00": {"exitPc": "09070202", "instructions": 17, "traps": 1},
+  "release-held-owner-00": {"exitPc": "09070202", "instructions": 21, "traps": 1},
+  "take-free-owner-07": {"exitPc": "09070202", "instructions": 17, "traps": 1},
+  "release-held-owner-07": {"exitPc": "09070202", "instructions": 21, "traps": 1},
+  "take-free-owner-7f": {"exitPc": "09070202", "instructions": 17, "traps": 1},
+  "release-held-owner-7f": {"exitPc": "09070202", "instructions": 21, "traps": 1},
+  "take-free-owner-80": {"exitPc": "09070202", "instructions": 17, "traps": 1},
+  "release-held-owner-80": {"exitPc": "09070202", "instructions": 21, "traps": 1},
+  "take-free-owner-ff": {"exitPc": "09070202", "instructions": 17, "traps": 1},
+  "release-held-owner-ff": {"exitPc": "09070202", "instructions": 21, "traps": 1},
+  "take-record-1": {"exitPc": "09070202", "instructions": 17, "traps": 1},
+  "take-record-7": {"exitPc": "09070202", "instructions": 17, "traps": 1},
+  "take-record-14": {"exitPc": "09070202", "instructions": 17, "traps": 1},
+  "take-again-lock-byte-01": {"exitPc": "000012fe", "instructions": 19, "traps": 1},
+  "take-again-lock-byte-7f": {"exitPc": "000012fe", "instructions": 19, "traps": 1},
+  "take-again-lock-byte-80": {"exitPc": "000012fe", "instructions": 19, "traps": 1},
+  "take-again-lock-byte-ff": {"exitPc": "000012fe", "instructions": 19, "traps": 1},
+  "release-wrong-owner": {"exitPc": "000012cc", "instructions": 15, "traps": 1},
+  "take-held-owner-07-first-waiter": {"exitPc": "000010a8", "instructions": 25, "traps": 1},
+  "take-held-owner-07-behind-waiter": {"exitPc": "000010a8", "instructions": 30, "traps": 1},
+  "take-held-owner-80-first-waiter": {"exitPc": "000010a8", "instructions": 25, "traps": 1},
+  "take-held-owner-80-behind-waiter": {"exitPc": "000010a8", "instructions": 30, "traps": 1},
+  "take-held-owner-ff-first-waiter": {"exitPc": "000010a8", "instructions": 25, "traps": 1},
+  "take-held-owner-ff-behind-waiter": {"exitPc": "000010a8", "instructions": 30, "traps": 1},
+  "release-to-waiter-ready-chain-empty": {"exitPc": "0000102e", "instructions": 55, "traps": 1},
+  "release-to-waiter-behind-ready-task": {"exitPc": "0000102e", "instructions": 61, "traps": 1},
+  "trapa-through-vbr-sr-000": {"exitPc": "09070202", "instructions": 5, "traps": 1},
+  "trapa-through-vbr-sr-001": {"exitPc": "09070202", "instructions": 5, "traps": 1},
+  "trapa-through-vbr-sr-3f2": {"exitPc": "09070202", "instructions": 5, "traps": 1},
+  "trapa-through-vbr-sr-3f3": {"exitPc": "09070202", "instructions": 5, "traps": 1}
+ },
+ "totals": {
+  "distinctPcs": 93,
+  "unvisitedPcs": ["000012cc", "000012ce", "000012d0", "000012fe", "00001300", "00001302", "00001316", "00001318", "0000131a", "0000131c"],
+  "exitPcs": ["0000102e", "000010a8", "000012cc", "000012fe", "09070202"]
+ }
+}

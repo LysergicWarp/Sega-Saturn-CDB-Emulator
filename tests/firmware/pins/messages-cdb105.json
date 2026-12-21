@@ -1,0 +1,25 @@
+{
+ "cases": {
+  "send-reply": {"exitPc": "00001be6", "instructions": 561, "traps": 5, "interrupts": 1, "marks": 4, "walk": []},
+  "send-wait": {"exitPc": "00001be6", "instructions": 522, "traps": 4, "interrupts": 1, "marks": 3, "walk": []},
+  "refusals": {"exitPc": "00001be6", "instructions": 635, "traps": 11, "interrupts": 1, "marks": 7, "walk": []},
+  "reply-to-replier": {"exitPc": "00001164", "instructions": 639, "traps": 7, "interrupts": 1, "marks": 6, "walk": []},
+  "reply-replaces-pending-message": {"exitPc": "00001164", "instructions": 614, "traps": 6, "interrupts": 1, "marks": 5, "walk": []},
+  "send-to-queued-task": {"exitPc": "00000940", "instructions": 417, "traps": 4, "interrupts": 1, "marks": 2, "walk": ["00001408", "0f0001fc", "00000010", "00000944", "00090019"]},
+  "send-walks-other-queue": {"exitPc": "00000940", "instructions": 490, "traps": 5, "interrupts": 1, "marks": 3, "walk": ["00001400", "0f0001f4", "0f000034", "00000010", "00000944", "00090019"]},
+  "send-walk-finds": {"exitPc": "00001be6", "instructions": 575, "traps": 5, "interrupts": 1, "marks": 4, "walk": ["000013fc", "0f0001ec"]},
+  "raise-class-head": {"exitPc": "00001be6", "instructions": 743, "traps": 7, "interrupts": 1, "marks": 6, "walk": []},
+  "raise-first-head": {"exitPc": "00001be6", "instructions": 657, "traps": 6, "interrupts": 1, "marks": 5, "walk": []},
+  "raise-walk-past": {"exitPc": "00001be6", "instructions": 766, "traps": 7, "interrupts": 1, "marks": 6, "walk": []},
+  "raise-states": {"exitPc": "00001be6", "instructions": 868, "traps": 9, "interrupts": 1, "marks": 8, "walk": []},
+  "raise-post-fails": {"exitPc": "00001be6", "instructions": 408, "traps": 4, "interrupts": 1, "marks": 2, "walk": []},
+  "raise-preempted": {"exitPc": "00001be6", "instructions": 1034, "traps": 8, "interrupts": 2, "marks": 8, "walk": []},
+  "raise-empty-queue": {"exitPc": "00001be6", "instructions": 523, "traps": 4, "interrupts": 1, "marks": 3, "walk": []},
+  "lock-attempts": {"exitPc": "00001be6", "instructions": 525, "traps": 9, "interrupts": 1, "marks": 8, "walk": []},
+  "trap-2c": {"exitPc": "00001be6", "instructions": 373, "traps": 3, "interrupts": 1, "marks": 2, "walk": []}
+ },
+ "totals": {
+  "distinctPcs": 160,
+  "unvisitedPcs": []
+ }
+}

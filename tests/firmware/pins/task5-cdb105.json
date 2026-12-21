@@ -1,0 +1,22 @@
+{
+ "cases": {
+  "reset-through-nine-waits": {"exitPc": "00002718", "instructions": 3600630, "traps": 9},
+  "setup-pool-count-0": {"exitPc": "000045e0", "instructions": 125, "traps": 0},
+  "setup-pool-count-1": {"exitPc": "000045e0", "instructions": 150, "traps": 0},
+  "setup-pool-count-2": {"exitPc": "000045e0", "instructions": 172, "traps": 0},
+  "setup-pool-count-202": {"exitPc": "000045e0", "instructions": 170, "traps": 0},
+  "take-pool-count-0": {"exitPc": "09070000", "instructions": 10, "traps": 0},
+  "take-pool-count-1": {"exitPc": "09070000", "instructions": 22, "traps": 0},
+  "take-pool-count-2": {"exitPc": "09070000", "instructions": 20, "traps": 0},
+  "take-pool-count-202": {"exitPc": "09070000", "instructions": 20, "traps": 0},
+  "append-index-ffffffff": {"exitPc": "09070000", "instructions": 6, "traps": 0},
+  "append-index-low-byte-ff": {"exitPc": "09070000", "instructions": 6, "traps": 0},
+  "append-to-empty-queue": {"exitPc": "09070000", "instructions": 19, "traps": 0},
+  "append-behind-tail": {"exitPc": "09070000", "instructions": 18, "traps": 0},
+  "append-count-wraps": {"exitPc": "09070000", "instructions": 18, "traps": 0}
+ },
+ "totals": {
+  "distinctPcs": 91,
+  "unvisitedPcs": []
+ }
+}

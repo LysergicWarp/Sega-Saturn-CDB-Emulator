@@ -2,7 +2,7 @@
 the message it posts.
 
 - Every case starts from reset run to the idle loop. The host clears HIRQ and writes CR1..CR4, which
-  raises IRQ6, and the CPU accepts it. From idle on a run is allowed the event layer's code and
+  raises IRQ6, and the CPU accepts it. From idle on a run is allowed the commands layer's code and
   writes, and its accesses to the device registers are logged.
 - The commands: ff with its subcodes, command bytes the handler answers from the kept response, 05,
   which wakes task 6, and 00 with each form of the status. Some cases change the idle state first:
@@ -30,9 +30,9 @@ IDLE = cdb105.IDLE
 HANDLER = 0x1F40
 # Task 6's message dispatch and the message post's two diagnostic ends, beside the setup's stops.
 STOPS = (set(SETUP_STOPS) - {0xA010}) | {IDLE, 0x2798, 0x1210, 0x1218}
-EVENT = areas.ranges("event")
-CODE, WRITES = layer("event")
-# On-chip RAM the event paths may change: the stack, task records and mailboxes, one pending flag.
+COMMANDS = areas.ranges("commands")
+CODE, WRITES = layer("commands")
+# On-chip RAM a command's path may change: the stack, task records and mailboxes, one pending flag.
 MUTABLE = [(0xFB0, 0x1000), (0x8EC, 0x8F8), (0x1BC, 0x208), (0xB4, 0xC8), (0xE4, 0xE8), (0x2A6, 0x2A7)]
 REGISTERS = [(0x05FFFEC0, 0x140), (0x0A000000, 0x20), (0x0A100000, 0x22), (0x0A180000, 2)]
 # The two diagnostic words, which ff subcode 1 answers, and the values the ff cases give them:
@@ -360,7 +360,7 @@ def dirty_registers(case, image):
 
 
 def run_rom(revision, context):
-    suite = Suite(f"event-{revision}")
+    suite = Suite(f"commands-{revision}")
     if revision not in context.dumps.roms:
         suite.skip(f"every case: needs {revision}.bin")
         return suite
@@ -391,9 +391,9 @@ def run_rom(revision, context):
             result.bd.close()
         except (RunError, EmulatorError) as error:
             case.check(False, f"failed: {error}")
-    event_pcs = areas.pcs(EVENT)
-    pins.total("distinctPcs", len(covered & event_pcs))
-    pins.total("unvisitedPcs", [f"{p:08x}" for p in sorted(event_pcs - covered)])
+    commands_pcs = areas.pcs(COMMANDS)
+    pins.total("distinctPcs", len(covered & commands_pcs))
+    pins.total("unvisitedPcs", [f"{p:08x}" for p in sorted(commands_pcs - covered)])
     pins.close()
     return suite
 

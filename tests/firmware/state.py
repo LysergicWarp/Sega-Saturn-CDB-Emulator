@@ -53,6 +53,17 @@ def poke32(bd, address, value):
     bd.poke(address, (value & MASK).to_bytes(4, "big"))
 
 
+def set_registers(bd, **values):
+    """Sets the CPU's registers by name, the general ones as r0 to r15."""
+    cpu = bd.cpu()
+    for name, value in values.items():
+        if name[0] == "r" and name[1:].isdigit():
+            cpu.r[int(name[1:])] = value
+        else:
+            setattr(cpu, name, value)
+    bd.set_cpu(cpu)
+
+
 def record(bd, ident):
     """A task's record, from the ROM's table of them."""
     return bd.peek32(0x1464 + 4 * ident)
