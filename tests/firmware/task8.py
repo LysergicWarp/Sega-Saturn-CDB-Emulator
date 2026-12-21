@@ -27,8 +27,8 @@ from .state import (CARD_ROM, CURRENT, HEADS, RETURN, STARTUP_CARD_TEST, STARTUP
 
 TASK5 = 0x4594
 ENDS = (set(STOPS) - {0xA010}) | {TASK5}
-INTERFACE = areas.ranges("interface")
-CODE = areas.ranges("runtime") + INTERFACE + SETUP_BESIDE
+TASK8 = areas.ranges("task8")
+CODE = areas.ranges("tasks") + TASK8 + SETUP_BESIDE
 # The MPEG state the helper clears, in the on-chip RAM and in the buffer RAM.
 INTERNAL, BUFFER = (0x0F000840, 0x0F0008A0), (0x090752A0, 0x090753EC)
 # The card register task 8 sets.
@@ -58,7 +58,7 @@ class Run:
         writes = bd.log(binding.LOG_WRITE)
         self.clear_stores = [e.address for e in writes if e.pc in CLEAR_STORES]
         self.device_writes = [(e.address, e.size, e.value) for e in writes
-                              if areas.inside(e.address, IO) and areas.inside(e.pc, INTERFACE)]
+                              if areas.inside(e.address, IO) and areas.inside(e.pc, TASK8)]
         self.io_reads = tally(accesses(bd, binding.LOG_READ))
         self.io_writes = tally(accesses(bd, binding.LOG_WRITE))
         self.visited = set(bd.coverage(0, 0x10000))
@@ -195,7 +195,7 @@ def disc_hook(case, bd):
 
 
 def run_rom(revision, context):
-    suite = Suite(f"interface-{revision}")
+    suite = Suite(f"task8-{revision}")
     if revision not in context.dumps.roms:
         suite.skip(f"every case: needs {revision}.bin")
         return suite
@@ -224,9 +224,9 @@ def run_rom(revision, context):
         except (RunError, EmulatorError) as error:
             case.check(False, f"failed: {error}")
         bd.close()
-    interface_pcs = areas.pcs(INTERFACE)
-    pins.total("distinctPcs", len(covered & interface_pcs))
-    pins.total("unvisitedPcs", [f"{p:08x}" for p in sorted(interface_pcs - covered)])
+    task8_pcs = areas.pcs(TASK8)
+    pins.total("distinctPcs", len(covered & task8_pcs))
+    pins.total("unvisitedPcs", [f"{p:08x}" for p in sorted(task8_pcs - covered)])
     pins.close()
     return suite
 

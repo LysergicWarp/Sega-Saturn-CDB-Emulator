@@ -5,8 +5,8 @@ device registers to the areas: they are watched, so a case can count and order a
 them, and a test fails a case whose run wrote a register outside them.
 
 The allowances come in layers, each adding to the one before it: the tasks' setup first, then the
-host's commands, disc authentication, the drive, playback, reads, data transfer and sector data. A
-test names the layer it runs on.
+host's commands, disc authentication, the drive, playback, reads, data transfer and sector data. The
+message services' layer adds to the commands' alone. A test names the layer it runs on.
 """
 from cdblock import binding
 
@@ -26,11 +26,16 @@ SETUP_BESIDE = [(0x10A8, 0x1106), (0x1118, 0x1130), (0x11AA, 0x11AE)]
 SETUP_WRITES = [(0x0F000000, 0x0F001000), (0x09074210, 0x09074E10), (0x0907ADB0, 0x0907ADD0),
                 (0x0A00001E, 0x0A000020)]
 
-# Each layer: its name, its areas, the code it allows beside them and the memory it adds.
+# The code a test puts in the buffer RAM for the tasks to run, and the disc extension's words that
+# lead the tasks to it.
+TASK_CODE, TASK_WORDS = (0x09076100, 0x09077000), (0x09075800, 0x09075840)
+
+# Each layer: its name, its areas, the code it allows beside them and the memory it adds. A fifth
+# entry names the layer it adds to, where that is not the one before it.
 LAYERS = [
     # The whole scheduler. The MPEG state in the buffer RAM, the card register task 8 sets, the
     # interface chip's registers and what else the commands write.
-    ("event", ("interface", "task5", "task6", "event"), areas.ranges("scheduler"),
+    ("commands", ("task8", "task5", "task6", "commands"), areas.ranges("scheduler"),
      [(0x090752A0, 0x090753EC), (0x0A10001A, 0x0A10001C), (0x0A000004, 0x0A00000C), (0x0A00001A, 0x0A00001C),
       (0x05FFFF86, 0x05FFFF88), (0x09000000, 0x09000204), (0x09000210, 0x09000230), (0x05FFFEC2, 0x05FFFEC3),
       (0x05FFFF23, 0x05FFFF25), (0x0A000010, 0x0A000018)]),
@@ -57,18 +62,24 @@ LAYERS = [
     # SAR1, DAR1 and TCR1.
     ("transfer", ("transfer",), [], [(0x05FFFF50, 0x05FFFF58), (0x05FFFF5A, 0x05FFFF5C)]),
     ("sectordata", ("sectordata",), [], []),
+    # The lock services, the diagnostic trap's entry and the test's task code, which writes the
+    # words that lead to it.
+    ("messages", ("messages",), areas.ranges("locks") + [(0x1BF8, 0x1BFE), TASK_CODE], [TASK_WORDS], "commands"),
 ]
 
 
 def layer(name):
-    """The code and the writable memory of the layers up to the one named."""
-    code, writes = areas.ranges("runtime") + SETUP_BESIDE, list(SETUP_WRITES)
-    for this, own, beside, added in LAYERS:
+    """The code and the writable memory of the layer named and of those it adds to."""
+    layers, before = {}, None
+    for this, own, beside, added, *base in LAYERS:
+        layers[this] = (own, beside, added, base[0] if base else before)
+        before = this
+    code, writes = areas.ranges("tasks") + SETUP_BESIDE, list(SETUP_WRITES)
+    while name is not None:
+        own, beside, added, name = layers[name]
         code += areas.ranges(*own) + beside
         writes += added
-        if this == name:
-            return code, writes
-    raise KeyError(name)
+    return code, writes
 
 
 def allow(bd, code, writes):
@@ -96,6 +107,12 @@ def stray_writes(bd, writes):
     def allowed(e):
         return any(start <= e.address and e.address + e.size <= end for start, end in writes)
     return [f"0x{e.pc:04x} to 0x{e.address:08x}" for e in accesses(bd, binding.LOG_WRITE) if not allowed(e)]
+
+
+def stray_reads(bd, readable):
+    """The logged reads with a byte outside readable, each as its PC and its address."""
+    return [f"0x{e.pc:04x} at 0x{e.address:08x}" for e in bd.log(binding.LOG_READ)
+            if not all(areas.inside(a, readable) for a in range(e.address, e.address + e.size))]
 
 
 def tally(entries):

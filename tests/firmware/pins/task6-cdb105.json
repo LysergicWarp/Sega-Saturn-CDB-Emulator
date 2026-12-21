@@ -1,0 +1,17 @@
+{
+ "cases": {
+  "reset-through-ten-waits-and-idle": {"exitPc": "00001be6", "instructions": 3601477, "traps": 10},
+  "setup-registers-marked-hardware-byte-80": {"exitPc": "00002796", "instructions": 762, "traps": 0},
+  "setup-registers-marked-hardware-byte-ff": {"exitPc": "00002796", "instructions": 762, "traps": 0},
+  "setup-registers-ones-hardware-byte-80": {"exitPc": "00002796", "instructions": 762, "traps": 0},
+  "setup-registers-ones-hardware-byte-ff": {"exitPc": "00002796", "instructions": 762, "traps": 0},
+  "buffer-reset-flags-35": {"exitPc": "09070000", "instructions": 533, "traps": 0},
+  "buffer-reset-flags-ff": {"exitPc": "09070000", "instructions": 533, "traps": 0},
+  "task14-registers-iprb-8008": {"exitPc": "09070000", "instructions": 24, "traps": 0},
+  "task14-registers-iprb-ffff": {"exitPc": "09070000", "instructions": 24, "traps": 0}
+ },
+ "totals": {
+  "distinctPcs": 115,
+  "unvisitedPcs": []
+ }
+}

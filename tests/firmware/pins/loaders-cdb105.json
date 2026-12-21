@@ -1,0 +1,40 @@
+{
+ "cases": {
+  "disc-prepare-0-00000001-00000002": {"exitPc": "09070000", "instructions": 9318, "traps": 0},
+  "disc-prepare-16-00000000-00000002": {"exitPc": "09070000", "instructions": 9321, "traps": 0},
+  "disc-prepare-16-00000003-00000002": {"exitPc": "09070000", "instructions": 9327, "traps": 0},
+  "disc-prepare-16-00000002-00000002": {"exitPc": "09070000", "instructions": 113, "traps": 0},
+  "disc-prepare-2048-00000001-00000002": {"exitPc": "09070000", "instructions": 112, "traps": 0},
+  "disc-prepare-2049-00000001-00000002": {"exitPc": "09070000", "instructions": 113, "traps": 0},
+  "disc-prepare-524288-00000001-00000002": {"exitPc": "09070000", "instructions": 112, "traps": 0},
+  "disc-prepare-16-00000002-ff000002": {"exitPc": "09070000", "instructions": 113, "traps": 0},
+  "disc-reset": {"exitPc": "09070000", "instructions": 9252, "traps": 0},
+  "disc-copy-4096-mode-1": {"exitPc": "09070000", "instructions": 2632, "traps": 2},
+  "disc-copy-4096-mode-2": {"exitPc": "09070000", "instructions": 2631, "traps": 2},
+  "disc-copy-17-mode-1": {"exitPc": "00009904", "instructions": 106, "traps": 2},
+  "disc-copy-0-mode-1": {"exitPc": "00009904", "instructions": 86, "traps": 2},
+  "disc-result-ffffffff-flag-01": {"exitPc": "09070000", "instructions": 9245, "traps": 0},
+  "disc-result-00000000-flag-00": {"exitPc": "09070000", "instructions": 9250, "traps": 0},
+  "disc-result-00000000-flag-01": {"exitPc": "09070000", "instructions": 32, "traps": 0},
+  "disc-result-00000000-flag-80": {"exitPc": "09070000", "instructions": 34, "traps": 0},
+  "disc-result-00000000-flag-ff": {"exitPc": "09070000", "instructions": 34, "traps": 0},
+  "disc-decoder-rejects-zero-payload": {"exitPc": "09070000", "instructions": 9718, "traps": 0},
+  "expansion-length-0": {"exitPc": "09070000", "instructions": 20502, "traps": 0},
+  "expansion-length-1": {"exitPc": "09070000", "instructions": 20527, "traps": 0},
+  "expansion-length-15": {"exitPc": "09070000", "instructions": 20530, "traps": 0},
+  "expansion-length-16": {"exitPc": "09070000", "instructions": 20984, "traps": 0},
+  "expansion-length-20480": {"exitPc": "09070000", "instructions": 1146504, "traps": 0},
+  "expansion-length-20481": {"exitPc": "09070000", "instructions": 20505, "traps": 0},
+  "expansion-callback-disc-00-expansion-00-none": {"exitPc": "09070000", "instructions": 32, "traps": 0},
+  "expansion-callback-disc-02-expansion-01-none": {"exitPc": "09070000", "instructions": 36, "traps": 0},
+  "expansion-callback-disc-02-expansion-01-set": {"exitPc": "09070000", "instructions": 38, "traps": 0},
+  "expansion-callback-disc-01-expansion-02-set": {"exitPc": "09070000", "instructions": 32, "traps": 0},
+  "expansion-callback-disc-80-expansion-7f-set": {"exitPc": "09070000", "instructions": 38, "traps": 0},
+  "expansion-callback-disc-7f-expansion-80-set": {"exitPc": "09070000", "instructions": 32, "traps": 0},
+  "expansion-callback-changes-r1": {"exitPc": "09070000", "instructions": 38, "traps": 0}
+ },
+ "totals": {
+  "distinctPcs": 207,
+  "unvisitedPcs": ["00001b52", "00001b54"]
+ }
+}

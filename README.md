@@ -1272,8 +1272,8 @@ has that name, as on Windows.
   pregap, sectors written over an image, a tray closed on another image, a saved state's size and
   `--disc` on the command line.
 
-Five more run one area of the firmware's code each, with the events given by the test one at a
-time. A run is allowed its area's code, and the memory and the device registers that code writes,
+Thirteen more run one area of the firmware's code each, with the events given by the test one at
+a time. A run is allowed its area's code, and the memory and the device registers that code writes,
 and each case's end and instruction count are pinned, with the area's instructions the cases
 reach. Two are special cases: `startup` is held to its code alone, and `idle` has no area and
 pins the state at the idle loop. A case's record says whether it runs from reset or enters a
@@ -1283,12 +1283,30 @@ are left out: part of their code is at other addresses.
 - `startup`: reset to the first task, to the serial monitor with TEST grounded, read faults at
   each of the self-tests' loads, each mask of the startup card test, the ROM sum and the task
   record setup.
-- `idle`: reset to the idle loop, the state `event` and `transfer` start from: the CPU's registers
-  and the SHA-1 of the on-chip RAM and of the buffer RAM there.
-- `interface`: task 8's setup, its wait and the dispatch of a message through each entry of its
+- `idle`: reset to the idle loop, the state `messages`, `commands` and `transfer` start from: the
+  CPU's registers and the SHA-1 of the on-chip RAM and of the buffer RAM there.
+- `locks`: the lock services, `TRAPA 0x2a` and `TRAPA 0x27`: a lock taken, released, asked for
+  while held and released to a waiting task, and a TRAPA through a vector table VBR points at.
+- `scheduler`: the selection from each ready chain, the requeue of the running task, the dispatch
+  of a task in each state, and two tasks passing a lock between them.
+- `messages`: the message services no ROM code calls: send and reply, post and raise, the lock
+  attempt and `TRAPA 0x2c`, called by task code the test puts in the buffer RAM and compared with
+  a model of the services at each call.
+- `loaders`: the disc extension's preparation, collection and installation and the expansion
+  extension's load from the card's ROM. The payload decoder's outcome is declared, except where
+  it runs on a payload of zero bytes and turns it away.
+- `header`: the disc header's parser: a header recognized or turned away, the saved ID, the
+  retries, and the disc extension's preparation from the fields the parse keeps.
+- `tasks`: the first seven tasks' setups after reset, a task's wait for a message and its resume
+  with one, and the initializers the setups call.
+- `task5`: task 5's setup with its accesses to the device registers, and the two routines of its
+  queue.
+- `task6`: task 6's setup with the first buffers of the buffer RAM, task 14's registers and the
+  idle loop.
+- `task8`: task 8's setup, its wait and the dispatch of a message through each entry of its
   table.
-- `event`: a host command through IRQ6's handler: `ff`, `05`, `00` with each form of the status,
-  IRQ6 against the mask, and the handler's message post.
+- `commands`: a host command through IRQ6's handler: `ff`, `05`, `00` with each form of the
+  status, IRQ6 against the mask, and the handler's message post.
 - `transfer`: the TOC through `02` and the Q record through `20` over DMA channel 1 with `06`
   ending the transfer, and sectors put with `64` and got with `61` at each sector length, with
   `62` deleting sectors under a transfer.
@@ -1300,7 +1318,7 @@ dumps there allow. The extension cases need the binutils `--extension` uses. Res
 them on the library `build/` holds, however it was built, with `--dumps DIR`, `--out DIR` and the
 tests' names. `make test` needs neither Python nor dumps.
 
-`decoder`, `package`, `image` and the five area tests keep the figures they pin in
+`decoder`, `package`, `image` and the area tests keep the figures they pin in
 `tests/firmware/pins/`, a file for each result. A change to the library that moves one brings the
 file rewritten by `python -m tests.firmware --write-pins` with the test's name, which prints each
 figure that changed. A test that skipped something keeps the file's figures its run did not give.
