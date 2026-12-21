@@ -150,7 +150,10 @@ typedef struct cdblock_log_entry
      *   and past the data access that made the entry. The instruction's other states follow it.
      * - An interrupt's and an exception's entry carry the cycle their entry starts at, before its
      *   own states. For an interrupt that is the boundary that accepted it, before the states of a
-     *   wake-up from SLEEP, and its CDBLOCK_LOG_INTERRUPT_MASK carries the same cycle. */
+     *   wake-up from SLEEP, and its CDBLOCK_LOG_INTERRUPT_MASK carries the same cycle.
+     * - Entries are in the order they were made, so their cycles do not step back. An accepted
+     *   interrupt's two entries come before what its entry's own states log: a watched push, or a
+     *   request that rises in them. */
     uint64_t cycle;
     const char *text; /* valid until the log is cleared or the board destroyed */
 } cdblock_log_entry;

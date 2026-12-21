@@ -440,6 +440,8 @@ The [CD-block SH-1 demo](https://github.com/LysergicWarp/Sega-Saturn-CDblock-SH1
 - An entry an instruction makes carries the cycle the instruction has reached: past its fetch, and
   past the data access that made the entry. An interrupt's entry and the mask entry that follows
   it carry the cycle of the boundary that accepted the interrupt, before the entry's own states.
+  What those states log, a watched push or a request that rises in them, follows the two, so the
+  log's cycles do not step back.
 - A request is what the interrupt controller sees: a module's flag with its enable bit set, or an
   IRQ line as ICR senses it. A flag set while its enable is clear is logged as the enable is set,
   and a flag set again before it was cleared logs nothing. A source at priority level 0 is logged

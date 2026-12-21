@@ -907,6 +907,39 @@ void interrupt_logged_at_its_boundary()
     }
 }
 
+void entry_keeps_the_log_in_order()
+{
+    // IRQ6's request at cycle 10 is accepted at cycle 14, and its entry takes nine states. ITU0's
+    // match at cycle 18 and the two watched pushes fall inside them. The interrupt's entry and its
+    // mask's come first, at the boundary's cycle, and what the entry's states log follows them, so
+    // the log's cycles never step back.
+    const Program p = entry_program({70, 80});
+    Board b(p, &clocked);
+    unmask(b);
+    const uint32_t stack = b.cpu().r[15];
+    cdblock_add_watch(b, stack - 8, stack);
+    cdblock_add_stop(b, entry_handler);
+    CHECK(b.run(8) == CDBLOCK_EXIT_BUDGET && cdblock_clock_cycles(b) == 8);
+    match_in_ten(b);
+    CHECK(b.run(2) == CDBLOCK_EXIT_BUDGET && cdblock_clock_cycles(b) == 10);
+    CHECK(cdblock_host_command(b, host_command) == 0);
+    CHECK(b.run() == CDBLOCK_EXIT_STOP && cdblock_clock_cycles(b) == 14 + 9);
+    const auto all = entries(b);
+    CHECK(all.size() == 6);
+    if (all.size() != 6)
+        return;
+    CHECK(all[0].kind == CDBLOCK_LOG_INTERRUPT_REQUEST && all[0].value == 70 && all[0].cycle == 10);
+    // The handler's address, which the entry reads after its pushes, is in the interrupt's entry.
+    CHECK(all[1].kind == CDBLOCK_LOG_INTERRUPT && all[1].value == 70 && all[1].address == entry_handler &&
+          all[1].cycle == 14);
+    CHECK(all[2].kind == CDBLOCK_LOG_INTERRUPT_MASK && all[2].address == 0 && all[2].value == 6 && all[2].cycle == 14);
+    CHECK(all[3].kind == CDBLOCK_LOG_WRITE && all[3].address == stack - 4 && all[3].cycle > 14);
+    CHECK(all[4].kind == CDBLOCK_LOG_WRITE && all[4].address == stack - 8);
+    CHECK(all[5].kind == CDBLOCK_LOG_INTERRUPT_REQUEST && all[5].value == 80 && all[5].cycle == 18);
+    for (size_t i = 1; i < all.size(); ++i)
+        CHECK(all[i].cycle >= all[i - 1].cycle);
+}
+
 void request_held_off_by_the_mask()
 {
     // IRQ6 at level 6 requests at cycle 10 under a mask of 6. The LDC at 0x42a lowers the mask at
@@ -1171,6 +1204,7 @@ const std::vector<Test> cycle_tests = {
     {"cycles: the trace's cycle column", trace_shows_the_cycle},
     {"log: an entry's cycle", log_carries_the_cycle},
     {"log: an interrupt at the boundary that accepts it", interrupt_logged_at_its_boundary},
+    {"log: an entry's states after its interrupt", entry_keeps_the_log_in_order},
     {"log: a request held off by SR's mask", request_held_off_by_the_mask},
     {"log: requests as the interrupt controller sees them", requests_as_the_controller_sees_them},
     {"log: the interrupt mask's changes", mask_changes},

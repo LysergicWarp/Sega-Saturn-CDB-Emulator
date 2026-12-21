@@ -834,7 +834,6 @@ void Board::entry_started(bool illegal, uint32_t pc, bool woke)
 {
     if (!options.clock)
         return;
-    entry_cycle = sh7034_.cycles();
     if (woke)
         advance(wake_states);
     if (illegal)
@@ -862,14 +861,22 @@ void Board::entry_completed()
 
 void Board::interrupt_accepted(unsigned vector, unsigned level, unsigned mask)
 {
+    // Both entries are made at the boundary that accepted the interrupt, before the entry's own
+    // states, so what those states log follows them. The accepted level is the mask from here
+    // (section 5.4.1). The handler's address follows with the vector's read.
+    accepted_entry = logbook_.entries.size();
+    log(LogKind::Interrupt, 0, vector);
+    logbook_.trace_interrupt(vector, level);
+    log(LogKind::InterruptMask, mask, level);
+}
+
+void Board::interrupt_entered(unsigned vector, uint32_t handler)
+{
     sh7034_.interrupt_accepted(vector);
     pipeline_.flush();
-    // Both entries carry the cycle of the boundary that accepted the interrupt, before the entry's
-    // own states. The accepted level is the mask from here (section 5.4.1).
-    const uint64_t cycle = options.clock ? entry_cycle : 0;
-    log_at(cycle, LogKind::Interrupt, cpu.state.pc, vector);
-    logbook_.trace_interrupt(vector, level);
-    log_at(cycle, LogKind::InterruptMask, mask, level);
+    // The entry at that place is the interrupt's unless the log leaves the kind out.
+    if (accepted_entry < logbook_.entries.size() && logbook_.entries[accepted_entry].kind == LogKind::Interrupt)
+        logbook_.entries[accepted_entry].address = handler;
 }
 
 void Board::exception_entered(unsigned vector)

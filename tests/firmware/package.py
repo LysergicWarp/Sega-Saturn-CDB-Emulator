@@ -360,7 +360,11 @@ def check_strobes(suite, dumps):
         Drive(host).insert(Disc(image))
         mark = bd.log_count()
         idle_for(host, STROBE_FRAMES * SECTOR_CYCLES // 2, "a paused drive's link frames")
-        link = [e for e in bd.log(None, mark) if e.kind in (binding.LOG_LINK_STROBE, binding.LOG_LINK_SENT)]
+        window = bd.log(None, mark)
+        # The log is in the clock's order through every interrupt the firmware takes in the window.
+        back = sum(1 for ahead, e in zip(window, window[1:]) if e.cycle < ahead.cycle)
+        case.check(back == 0, f"{back} entries with a cycle before that of the entry ahead of them")
+        link = [e for e in window if e.kind in (binding.LOG_LINK_STROBE, binding.LOG_LINK_SENT)]
         # From a link frame's first strobe to the last byte sent: the window may cut a frame at
         # either end.
         first = next((i for i, e in enumerate(link) if e.kind == binding.LOG_LINK_STROBE and e.value == 1), len(link))

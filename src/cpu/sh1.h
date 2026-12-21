@@ -31,8 +31,11 @@ class Sh1Port
     virtual void completed(bool branched) = 0;
     // The interrupt controller's choice: the request's priority level (0 for none) and vector.
     virtual unsigned interrupt_request(unsigned &vector) = 0;
-    // mask is SR's interrupt mask before the entry set it to level.
+    // An interrupt is accepted and its entry is about to start. mask is SR's interrupt mask, which
+    // the entry sets to level.
     virtual void interrupt_accepted(unsigned vector, unsigned level, unsigned mask) = 0;
+    // That entry has pushed SR and PC and read its vector: handler is the address read.
+    virtual void interrupt_entered(unsigned vector, uint32_t handler) = 0;
     // An instruction that loads SR changed its interrupt mask.
     virtual void mask_changed(unsigned before, unsigned after) = 0;
     // Exceptions other than interrupts: traps, illegal instructions and address errors.
