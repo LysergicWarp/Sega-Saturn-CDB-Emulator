@@ -244,6 +244,7 @@ bool Sh1::accept_interrupt()
     const bool woke = state.sleep == Sleep::Waiting;
     if (woke)
         state.sleep = Sleep::Woken;
+    port->interrupt_accepted(vector, level, (state.sr & SH_I) >> 4);
     port->entry_started(false, state.pc, woke);
     state.r[15] -= 4;
     port->write32(state.r[15], state.sr);
@@ -251,7 +252,7 @@ bool Sh1::accept_interrupt()
     port->write32(state.r[15], state.pc);
     state.sr = (state.sr & ~uint32_t(SH_I)) | (level << 4);
     state.pc = port->read32(state.vbr + 4 * vector);
-    port->interrupt_accepted(vector, level);
+    port->interrupt_entered(vector, state.pc);
     port->entry_completed();
     return true;
 }

@@ -189,9 +189,12 @@ class Board final : public Sh1Port, public DrivePort
     {
         return logbook_;
     }
+    // An entry carries the clock's cycle as it is made: inside an instruction the cycle the
+    // instruction has reached, past its fetch and the data access that made the entry.
     void log(LogKind kind, uint32_t address, uint32_t value, std::string text = {}, unsigned size = 0)
     {
-        logbook_.add({kind, current_pc, address, value, size, executed, std::move(text)});
+        logbook_.add(
+            {kind, current_pc, address, value, size, executed, options.clock ? sh7034_.cycles() : 0, std::move(text)});
     }
 
     // For the devices, grouped by the device that asks. All of them log through log(), and the
@@ -305,7 +308,12 @@ class Board final : public Sh1Port, public DrivePort
     void executing(uint32_t pc, uint16_t opcode, bool slot) override;
     void completed(bool branched) override;
     unsigned interrupt_request(unsigned &vector) override;
-    void interrupt_accepted(unsigned vector, unsigned level) override;
+    void interrupt_accepted(unsigned vector, unsigned level, unsigned mask) override;
+    void interrupt_entered(unsigned vector, uint32_t handler) override;
+    void mask_changed(unsigned before, unsigned after) override
+    {
+        log(LogKind::InterruptMask, before, after);
+    }
     void exception_entered(unsigned vector) override;
     void entry_started(bool illegal, uint32_t pc, bool woke) override;
     void entry_completed() override;
@@ -383,6 +391,8 @@ class Board final : public Sh1Port, public DrivePort
     bool timing = false, in_slot = false, entering = false;
     // The address of what is being timed: the instruction, or the illegal one of an entry.
     uint32_t timed_pc = 0;
+    // Where in the log the entry of the interrupt being entered is, for its handler's address.
+    size_t accepted_entry = 0;
     Sh7034 sh7034_;
     Interface iface;
     Card card_;

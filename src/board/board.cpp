@@ -859,12 +859,24 @@ void Board::entry_completed()
     advance(entry_states);
 }
 
-void Board::interrupt_accepted(unsigned vector, unsigned level)
+void Board::interrupt_accepted(unsigned vector, unsigned level, unsigned mask)
+{
+    // Both entries are made at the boundary that accepted the interrupt, before the entry's own
+    // states, so what those states log follows them. The accepted level is the mask from here
+    // (section 5.4.1). The handler's address follows with the vector's read.
+    accepted_entry = logbook_.entries.size();
+    log(LogKind::Interrupt, 0, vector);
+    logbook_.trace_interrupt(vector, level);
+    log(LogKind::InterruptMask, mask, level);
+}
+
+void Board::interrupt_entered(unsigned vector, uint32_t handler)
 {
     sh7034_.interrupt_accepted(vector);
     pipeline_.flush();
-    log(LogKind::Interrupt, cpu.state.pc, vector);
-    logbook_.trace_interrupt(vector, level);
+    // The entry at that place is the interrupt's unless the log leaves the kind out.
+    if (accepted_entry < logbook_.entries.size() && logbook_.entries[accepted_entry].kind == LogKind::Interrupt)
+        logbook_.entries[accepted_entry].address = handler;
 }
 
 void Board::exception_entered(unsigned vector)

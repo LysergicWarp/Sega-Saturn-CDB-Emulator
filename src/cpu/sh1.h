@@ -31,7 +31,13 @@ class Sh1Port
     virtual void completed(bool branched) = 0;
     // The interrupt controller's choice: the request's priority level (0 for none) and vector.
     virtual unsigned interrupt_request(unsigned &vector) = 0;
-    virtual void interrupt_accepted(unsigned vector, unsigned level) = 0;
+    // An interrupt is accepted and its entry is about to start. mask is SR's interrupt mask, which
+    // the entry sets to level.
+    virtual void interrupt_accepted(unsigned vector, unsigned level, unsigned mask) = 0;
+    // That entry has pushed SR and PC and read its vector: handler is the address read.
+    virtual void interrupt_entered(unsigned vector, uint32_t handler) = 0;
+    // An instruction that loads SR changed its interrupt mask.
+    virtual void mask_changed(unsigned before, unsigned after) = 0;
     // Exceptions other than interrupts: traps, illegal instructions and address errors.
     virtual void exception_entered(unsigned vector) = 0;
     // An entry no instruction makes starts: an interrupt's, an address error's or an illegal
@@ -159,6 +165,14 @@ class Sh1
     void write_long(uint32_t address, uint32_t value)
     {
         port->write32(address, value);
+    }
+    // SR as LDC, LDC.L and RTE load it (Programming Manual 6.27 and 6.50, printed 101 and 140).
+    void load_sr(uint32_t value)
+    {
+        const unsigned before = (state.sr & SH_I) >> 4;
+        state.sr = value & SH_FLAGS;
+        if (const unsigned after = (state.sr & SH_I) >> 4; after != before)
+            port->mask_changed(before, after);
     }
 
     // Dispatch.

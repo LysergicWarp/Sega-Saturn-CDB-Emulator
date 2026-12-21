@@ -13,24 +13,27 @@ namespace cdblock
 
 enum class LogKind : uint32_t
 {
-    HostFlags = 1, // the SH-1 set host interrupt flags (0x0a00001e)
-    PortWrite,     // a word written to the data port toward the host
-    LinkSent,      // a byte the SH-1 started sending on the drive link
-    LinkMissed,    // a strobe whose transfer had not ended when the drive moved on: its number from 1
-    CardVideo,     // a word reaching the card's video port
-    CardAudio,     // a word reaching the card's audio port
-    CardWrite,     // a write to another card register
-    Interrupt,     // an interrupt accepted, value the vector
-    Exception,     // a trap, illegal instruction or address error entered, value the vector
-    Violation,     // a strict check that failed and did not stop a lenient run
-    Read,          // a CPU read in a watched range
-    Write,         // a CPU write in a watched range
-    DriveCommand,  // a command the drive took
-    DriveReport,   // a link frame the drive started
-    DriveSector,   // a sector the drive handed to the decoder input
-    SerialSent,    // a byte SCI1 took from TDR1 to send
-    SerialLost,    // a byte from the serial line's far end that RDR1 did not take
-    DriveAudio,    // an audio sector the drive played
+    HostFlags = 1,    // the SH-1 set host interrupt flags (0x0a00001e)
+    PortWrite,        // a word written to the data port toward the host
+    LinkSent,         // a byte the SH-1 started sending on the drive link
+    LinkMissed,       // a strobe whose transfer had not ended when the drive moved on: its number from 1
+    CardVideo,        // a word reaching the card's video port
+    CardAudio,        // a word reaching the card's audio port
+    CardWrite,        // a write to another card register
+    Interrupt,        // an interrupt accepted, value the vector
+    Exception,        // a trap, illegal instruction or address error entered, value the vector
+    Violation,        // a strict check that failed and did not stop a lenient run
+    Read,             // a CPU read in a watched range
+    Write,            // a CPU write in a watched range
+    DriveCommand,     // a command the drive took
+    DriveReport,      // a link frame the drive started
+    DriveSector,      // a sector the drive handed to the decoder input
+    SerialSent,       // a byte SCI1 took from TDR1 to send
+    SerialLost,       // a byte from the serial line's far end that RDR1 did not take
+    DriveAudio,       // an audio sector the drive played
+    LinkStrobe,       // a strobe the drive raised: its number from 1
+    InterruptRequest, // an interrupt request as it rises, value the vector, address its priority level
+    InterruptMask,    // SR's interrupt mask as it changes, value the new level, address the one before
 };
 
 struct LogEntry
@@ -38,6 +41,8 @@ struct LogEntry
     LogKind kind;
     uint32_t pc, address, value, size;
     uint64_t instruction;
+    // The clock's cycle as the entry was made, 0 without the clock.
+    uint64_t cycle;
     std::string text;
 };
 

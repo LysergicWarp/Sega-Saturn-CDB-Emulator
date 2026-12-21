@@ -697,7 +697,7 @@ template <class Visit> void Sh7034::each_request(Visit visit) const
 
 void Sh7034::note_requests()
 {
-    each_request([&](unsigned index, bool requested, unsigned, unsigned, bool) {
+    each_request([&](unsigned index, bool requested, unsigned level, unsigned vector, bool) {
         const uint32_t bit = uint32_t(1) << index;
         if (!requested)
         {
@@ -707,6 +707,8 @@ void Sh7034::note_requests()
         {
             requesting |= bit;
             requested_at[index] = clock;
+            // A source at level 0 requests too, and is masked (section 5.2).
+            board->log(LogKind::InterruptRequest, level, vector);
         }
     });
 }

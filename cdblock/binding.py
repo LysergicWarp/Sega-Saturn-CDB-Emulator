@@ -17,7 +17,7 @@ CARD_VIDEO, CARD_AUDIO = 0, 1
 (LOG_HOST_FLAGS, LOG_PORT_WRITE, LOG_LINK_SENT, LOG_LINK_MISSED, LOG_CARD_VIDEO, LOG_CARD_AUDIO,
  LOG_CARD_WRITE, LOG_INTERRUPT, LOG_EXCEPTION, LOG_VIOLATION, LOG_READ, LOG_WRITE,
  LOG_DRIVE_COMMAND, LOG_DRIVE_REPORT, LOG_DRIVE_SECTOR, LOG_SERIAL_SENT, LOG_SERIAL_LOST,
- LOG_DRIVE_AUDIO) = range(1, 19)
+ LOG_DRIVE_AUDIO, LOG_LINK_STROBE, LOG_INTERRUPT_REQUEST, LOG_INTERRUPT_MASK) = range(1, 22)
 
 u8, u16, u32, u64 = ctypes.c_uint8, ctypes.c_uint16, ctypes.c_uint32, ctypes.c_uint64
 size_t, c_int, c_long, c_char_p = ctypes.c_size_t, ctypes.c_int, ctypes.c_long, ctypes.c_char_p
@@ -62,7 +62,7 @@ AudioSink = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p, u32, ctypes.POINTER(
 
 class LogEntry(ctypes.Structure):
     _fields_ = [("kind", u32), ("pc", u32), ("address", u32), ("value", u32), ("size", u32), ("instruction", u64),
-                ("text", c_char_p)]
+                ("cycle", u64), ("text", c_char_p)]
 
 
 Board = ctypes.c_void_p

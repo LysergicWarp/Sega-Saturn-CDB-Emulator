@@ -263,6 +263,34 @@ void disc_drive_cadence()
     CHECK(b.log(CDBLOCK_LOG_DRIVE_COMMAND).empty());
 }
 
+void disc_drive_strobes_logged()
+{
+    // Each strobe of the disc drive has its entry at its cycle, numbered within its link frame.
+    // The byte the SH-1's side sends as the strobe comes is logged after it, at the same cycle.
+    Program p;
+    p.loop();
+    Board b(p, &clocked);
+    Peer peer(b);
+    peer.link_frame();
+    peer.link_frame();
+    std::vector<cdblock_log_entry> link;
+    for (size_t i = 0; i < cdblock_log_count(b); ++i)
+    {
+        cdblock_log_entry e;
+        cdblock_log_get(b, i, &e);
+        if (e.kind == CDBLOCK_LOG_LINK_STROBE || e.kind == CDBLOCK_LOG_LINK_SENT)
+            link.push_back(e);
+    }
+    CHECK(link.size() == 52);
+    for (size_t i = 0; i + 1 < link.size(); i += 2)
+    {
+        const size_t k = i / 2;
+        CHECK(link[i].kind == CDBLOCK_LOG_LINK_STROBE && link[i].value == k % 13 + 1);
+        CHECK(link[i].cycle == (k / 13 + 1) * double_speed + (k % 13) * strobe);
+        CHECK(link[i + 1].kind == CDBLOCK_LOG_LINK_SENT && link[i + 1].cycle == link[i].cycle);
+    }
+}
+
 void disc_drive_byte_time()
 {
     // A byte takes 3200 cycles at BRR 99. Strobes closer than that find each transfer running, and
@@ -2302,6 +2330,7 @@ void timer_dma_starts_transfer()
 const std::vector<Test> drive_tests = {
     {"disc drive selection and settings", disc_drive_select},
     {"disc drive link frames and their timing", disc_drive_cadence},
+    {"disc drive strobes in the log", disc_drive_strobes_logged},
     {"disc drive link at SCI0's bit rate", disc_drive_byte_time},
     {"disc drive TOC", disc_drive_toc},
     {"disc drive tracks and their reports", disc_drive_tracks},
