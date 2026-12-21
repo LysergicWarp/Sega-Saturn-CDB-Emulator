@@ -4,10 +4,12 @@ the decoder entered at its start with every register set.
 The decoder's code moves 16 bytes up in CDB106 and YGR022. A run fails on an instruction outside
 the decoder's code and on a write outside the output, its 32-byte scratch area and a 20-byte stack
 window. After the run the result, the check value, the output, the stack and the registers the
-decoder must keep are compared.
+decoder must keep are compared. Pinned for each revision: its cases, the instructions they take and
+the decoder's instructions they reach.
 """
 from . import vectors
 from .common import ROMS, Suite, board
+from .pins import Pins
 
 STOP = 0x09070000
 SH_FLAGS, SH_I = 0x3F3, 0xF0
@@ -15,7 +17,7 @@ SH_FLAGS, SH_I = 0x3F3, 0xF0
 RANGES = [(0x9904, 0x9968), (0x9970, 0x99DA), (0x99FC, 0x9B38), (0x9B3C, 0x9B7C), (0x9B80, 0x9C5C), (0x9C60, 0x9CE2)]
 
 
-def run_rom(name, image, rows):
+def run_rom(name, image, rows, write):
     suite = Suite(f"decoder-{name}")
     delta = 16 if name in ("cdb106", "ygr022") else 0
     total = 0
@@ -64,9 +66,11 @@ def run_rom(name, image, rows):
         total += bd.instructions
         covered.update(pc - delta for pc in bd.coverage(0x9904 + delta, 0x9CE4 + delta))
         bd.close()
-    suite.pin("passed", sum(c.passed for c in suite.cases), 147)
-    suite.pin("instructions", total, 2_288_731)
-    suite.pin("distinctPcs", len(covered), 474)
+    pins = Pins(suite, write)
+    pins.total("cases", len(suite.cases))
+    pins.total("instructions", total)
+    pins.total("distinctPcs", len(covered))
+    pins.close()
     return suite
 
 
@@ -75,7 +79,7 @@ def run(context):
     suites = []
     for name in ROMS:
         if name in context.dumps.roms:
-            suites.append(run_rom(name, context.dumps.rom(name), rows))
+            suites.append(run_rom(name, context.dumps.rom(name), rows, context.write_pins))
         else:
             suites.append(Suite(f"decoder-{name}"))
             suites[-1].skip(f"every case: needs {name}.bin")

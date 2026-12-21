@@ -1,30 +1,23 @@
 """A board at the idle loop that a test gives events one at a time, for the tests of the firmware's
-commands, drive link, transfers and reads on CDB105.
+commands, drive link and transfers.
 
 A bench is a board at idle with one layer's allowances. The test raises each event on the board and
 the CPU accepts it: a command is CR1..CR4 from the host, a link frame comes from the fed drive,
 channel 1 moves words from or to the host's side and the data port reads the words the host put in
-the FIFO. A sector pulse is the decoder's flag with TCNT4 at a value the test gives, a sector is
-the decoder's input moved by DMA channel 0, and a deferred post is ITU4's compare match B. Each run
-goes on to one of the bench's stops, and the messages posted on the way are kept.
+the FIFO. Each run goes on to one of the bench's stops, and the messages posted on the way are kept.
 
 The handlers' frames are checked on every event against the CPU as it was when the board raised
-it: IRQ6's full frame and its workspace, the strobe's and the receive's full frames, and compare
-match B's. IRQ7 and DEI0 return to the interrupted context.
+it: IRQ6's full frame and its workspace, and the strobe's and the receive's full frames.
 """
-from collections import namedtuple
-
 from cdblock import binding, cdb105, host
 
 from .areas import inside
-from .checks import IO, STOPS, allow, layer, watch
+from .checks import IO, allow, layer, stray_writes, watch
 from .state import CURRENT, idle_board, record
 
-Access = namedtuple("Access", "pc address value write")
-
 IDLE = cdb105.IDLE
-# Interrupt vectors: IRQ6, IRQ7, DEI0, DEI1, IMIB3 (the link's strobe), IMIA4, IMIB4, OVI4, RXI0.
-IRQ6, IRQ7, DEI0, DEI1, STROBE, IMIA4, IMIB4, OVI4, RECEIVE = 70, 71, 72, 74, 93, 96, 97, 98, 101
+# Interrupt vectors: IRQ6, DEI1, IMIB3 (the link's strobe) and RXI0.
+IRQ6, DEI1, STROBE, RECEIVE = 70, 74, 93, 101
 # The IRQ6 handler's device accesses for an answered command, in order: PC, address, write. The
 # command's own accesses may come between the reads and the writes.
 TRANSACTIONS = [(0x1F70, 0x0A000004, True), (0x1F74, 0x0A000016, False), (0x1F78, 0x0A000014, False),
@@ -36,16 +29,6 @@ POST = 0x1208
 # strobe and its receive. IRQ6 posts with its workspace restored.
 IRQ6_FRAME, IRQ6_POSTING, STROBE_FRAME, RECEIVE_FRAME = 0x1F6A, 0x1FCE, 0x97F2, 0x98A6
 DMAOR, SAR1, DAR1, TCR1, CHCR1 = 0x05FFFF48, 0x05FFFF50, 0x05FFFF54, 0x05FFFF5A, 0x05FFFF5E
-HIRQ = 0x0A00001E
-# For reads: where compare match B's handler has saved the full frame, DMA channel 0 as 0x5b84 arms
-# it, ITU4's TIER and the decoder's enables.
-COMPARE_B_FRAME = 0x1D62
-TCR0, CHCR0, CHCR0_ARMED = 0x05FFFF4A, 0x05FFFF4E, 0x436D
-TIER4, DECODER_ENABLES = 0x05FFFF34, 0x0A00000A
-# The periodic status's store of CR1, the first of the four (0x2982..0x2988) it makes after a report
-# while bit 1 of 0x0a000004 shows the host has read the last response. The bench reads each response,
-# so the four run, and a test counts them here.
-PERIODIC_CR1 = 0x2982
 
 
 class Failure(Exception):
@@ -73,42 +56,31 @@ def check_frame(bd, interrupted, what):
             f"{what} special-register frame")
 
 
-def drive_frame(report, corrupt=False, last=0):
+def drive_frame(report):
     """The drive's 13 bytes for an 11-byte report: the report, its check byte and the last byte."""
-    check = ~sum(report) & 0xFF
-    return bytes(report) + bytes([check ^ (1 if corrupt else 0), last])
+    return bytes(report) + bytes([~sum(report) & 0xFF, 0])
 
 
 class Bench:
-    def __init__(self, image, name, stops=None, board=None):
-        """A bench on a new board run to idle with the layer name's allowances, or on board, set up
-        already."""
-        if board is None:
-            board = idle_board(image)
-            code, writes = layer(name)
-            allow(board, code, writes)
-            watch(board, IO)
-            board.drive_select(binding.DRIVE_FED)
-            board.clear_log()
-            board.clear_coverage()
-        self.bd = bd = board
+    def __init__(self, image, name, stops):
+        """A bench on a new board run to idle, with the layer name's allowances from there on and
+        the stops its runs go on to."""
+        self.bd = bd = idle_board(image)
+        code, self.writes = layer(name)
+        allow(bd, code, self.writes)
+        watch(bd, IO)
+        bd.drive_select(binding.DRIVE_FED)
+        bd.clear_log()
+        bd.clear_coverage()
         self.start = bd.instructions
-        self.diagnostics = bd.peek32(0x0F000000), bd.peek32(0x0F000004)
-        default = (set(STOPS) - {0xA010}) | {IDLE, 0x2798, 0x1210, 0x1218}
-        self.stops = set(default if stops is None else stops)
+        self.stops = set(stops)
         self.exit = IDLE
         self.posts = []
         self.responses = []
         self.host_words = []
-        self.mark = 0
-        self.port_mark = None
-        # The CPU when the board last raised IRQ6, a link event and compare match B, for the
-        # handlers' frame checks.
-        self.command_interrupted = self.link_interrupted = self.compare_interrupted = None
-        # Messages posted to task 5 with class 6, link frames received, sectors moved and the periodic
-        # status's stores of CR1.
-        self.task5 = []
-        self.frames = self.sectors = self.periodic = 0
+        self.mark = self.port_mark = 0
+        # The CPU when the board last raised IRQ6 and a link event, for the handlers' frame checks.
+        self.command_interrupted = self.link_interrupted = None
 
     def close(self):
         self.bd.close()
@@ -120,20 +92,13 @@ class Bench:
         def post(b):
             c = b.cpu()
             self.posts.append((b.peek8(b.peek32(CURRENT)), c.r[11], c.r[13]))
-            if c.r[11] >> 16 == 0x0506:
-                self.task5.append(c.r[11])
-
-        def periodic(b):
-            self.periodic += 1
-        events = {POST: post, PERIODIC_CR1: periodic}
+        events = {POST: post}
         if self.command_interrupted:
             events[IRQ6_FRAME] = lambda b: check_frame(b, self.command_interrupted, "IRQ")
             events[IRQ6_POSTING] = lambda b: require(b.cpu().r[15] == 0x0F0008F8, "IRQ workspace restored before posting")
         if self.link_interrupted:
             events[STROBE_FRAME] = lambda b: check_frame(b, self.link_interrupted, "strobe")
             events[RECEIVE_FRAME] = lambda b: check_frame(b, self.link_interrupted, "receive")
-        if self.compare_interrupted:
-            events[COMPARE_B_FRAME] = lambda b: check_frame(b, self.compare_interrupted, "compare match B")
         return events
 
     def run(self, extra=(), from_stop=False):
@@ -155,17 +120,6 @@ class Bench:
     def clear_device(self):
         self.mark = self.bd.log_count()
 
-    def byte_accesses(self, start, ranges=IO):
-        """The logged accesses in ranges from log index start, a byte each."""
-        out = []
-        for e in self.bd.log(None, start):
-            if e.kind not in (binding.LOG_READ, binding.LOG_WRITE) or not inside(e.address, ranges):
-                continue
-            for i in range(e.size):
-                out.append(Access(e.pc, e.address + i, e.value >> 8 * (e.size - 1 - i) & 0xFF,
-                                  e.kind == binding.LOG_WRITE))
-        return out
-
     def written(self, address):
         """The word writes to address since mark, in order."""
         return [e.value for e in self.device() if e.kind == binding.LOG_WRITE and e.address == address]
@@ -175,14 +129,9 @@ class Bench:
         require(writes, f"a write to {address:#010x}")
         return writes[-1]
 
-    def hirq_word(self):
-        """HIRQ as the SH-1 last wrote it, byte by byte, whatever the host has cleared since."""
-        word = 0
-        for a in self.byte_accesses(0):
-            if a.write and a.address in (HIRQ, HIRQ + 1):
-                shift = 8 if a.address == HIRQ else 0
-                word = word & ~(0xFF << shift) | a.value << shift
-        return word
+    def stray_writes(self):
+        """The writes to the device registers outside the layer's, since the bench's start."""
+        return stray_writes(self.bd, self.writes)
 
     def require_transfers(self, mark):
         """No strobe since log index mark that the SH-1 answered with no transfer."""
@@ -238,11 +187,10 @@ class Bench:
             if k <= 13:
                 require(self.exit == IDLE, f"idle after strobe {k}")
         self.require_transfers(mark)
-        self.frames += 1
         return bd.link_sent()
 
-    def frame(self, report, **options):
-        self.link(drive_frame(report, **options))
+    def frame(self, report):
+        self.link(drive_frame(report))
         require(self.exit == IDLE, "idle after the frame")
 
     # DMA channel 1 and the data port.
@@ -279,79 +227,14 @@ class Bench:
         require(list(after.r) == list(before.r) and all(getattr(after, n) == getattr(before, n)
                 for n in ("pc", "sr", "pr", "gbr", "mach", "macl")), "DEI1 returned to the interrupted context")
 
-    # The events of a read: the decoder, DMA channel 0 and ITU4's compare match B.
-
-    def returned(self, interrupted, what):
-        """The handler returned with RTE to the interrupted PC, SR and registers."""
-        now = self.bd.cpu()
-        require(all(getattr(now, n) == getattr(interrupted, n) for n in ("pc", "sr", "pr", "gbr", "mach", "macl")),
-                f"{what} returned to the interrupted context")
-        for r in range(16):
-            require(now.r[r] == interrupted.r[r], f"{what} preserved r{r}")
-
-    def pulse(self, tcnt, overflow=False):
-        """One sector pulse at TCNT4 tcnt: IRQ7, which the decoder's enables must allow, runs to idle.
-        With overflow TCNT4 has wrapped to tcnt, its OVF flag set, so the overflow interrupt follows
-        where it is enabled."""
-        bd = self.bd
-        require(bd.peek16(DECODER_ENABLES) & 0x10, "IRQ7 accepted")
-        if overflow:
-            bd.timer_overflow(4)
-        bd.timer_counter(4, tcnt)
-        before, start = bd.cpu(), bd.log_count()
-        bd.decoder_flags(0x10)
-        self.run()
-        require(IRQ7 in self.interrupts(start) and self.exit == IDLE, "idle after IRQ7")
-        self.returned(before, "IRQ7")
-
-    def deferred(self, tcnt=None, stop=IDLE):
-        """A deferred post: compare match B, then the woken tasks run to idle or stop. tcnt sets the
-        counter value that later reads see."""
-        bd = self.bd
-        require(bd.peek8(TIER4) & 2, "compare match B accepted")
-        self.compare_interrupted, start = bd.cpu(), bd.log_count()
-        bd.timer_compare(4, True)
-        if tcnt is not None:
-            bd.timer_counter(4, tcnt)
-        self.run(extra={stop})
-        require(IMIB4 in self.interrupts(start) and self.exit == stop, f"0x{stop:08x} after the deferred post")
-
-    def lock(self, interval, first=0x1000):
-        """Two pulses interval counts apart lock the decoder, then the deferred 05800012 reaches task 5."""
-        self.pulse(first)
-        self.pulse((first + interval) & 0xFFFF)
-        self.deferred()
-
-    def dma0(self, raw, status=0, stop=IDLE):
-        """Sector bytes 12..2351 through the decoder input on DMA channel 0, armed as 0x5b84 leaves it,
-        with the decoder status word. DEI0 then returns to the interrupted context, which runs to idle
-        or stop."""
-        bd = self.bd
-        data = bytes(raw[12:])
-        require(bd.peek16(CHCR0) == CHCR0_ARMED and bd.peek16(DMAOR) & 1, "DMA channel 0 armed")
-        require(len(data) == 2 * bd.peek16(TCR0), "transfer size from TCR0")
-        before, start = bd.cpu(), bd.log_count()
-        bd.decoder_load(data, status)
-        require(bd.decoder_transfer() == len(data) // 2, "the sector moved")
-        self.sectors += 1
-        self.run(extra={stop})
-        require(DEI0 in self.interrupts(start) and self.exit == stop, f"0x{stop:08x} after DEI0")
-        if stop == IDLE or before.pc == stop:
-            self.returned(before, "DEI0")
-
-    def sector(self, raw, status=0, tcnt=None):
-        """One raw sector: DEI0 runs to idle, then the deferred 05840010 reaches task 5."""
-        self.dma0(raw, status)
-        self.deferred(tcnt)
-
     def port(self, words):
         """Words the host put in the FIFO, which the SH-1 reads at the data port."""
         self.port_mark = self.bd.log_count()
         self.bd.host_port_push(words)
 
     def port_taken(self):
-        if self.port_mark is None:
-            return 0
+        """The SH-1's reads of the data port since the host last put words in the FIFO, or since the
+        bench's start."""
         return sum(1 for e in self.device(self.port_mark) if e.kind == binding.LOG_READ and e.address == 0x0A000000)
 
     # Memory.

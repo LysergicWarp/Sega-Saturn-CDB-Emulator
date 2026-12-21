@@ -1,5 +1,5 @@
-"""Reset and startup on CDB105, from the reset vectors to where startup hands over: the first task,
-the serial monitor's entry with TEST grounded, or the choice between the two.
+"""Reset and startup on CDB104 and CDB105, from the reset vectors to where startup hands over: the
+first task, the serial monitor's entry with TEST grounded, or the choice between the two.
 
 - A run is allowed the startup area's code and what startup calls of the loaders and the scheduler.
   Anything else it reaches ends the case.
@@ -12,16 +12,18 @@ the serial monitor's entry with TEST grounded, or the choice between the two.
   on the first attempt alone leaves no trace.
 - Two routines are entered on their own from a declared state: the ROM sum, on a dump with one bit
   changed, and the task record setup, for IDs 3 and 14.
-- Pinned: where each case ends and the instructions it takes, the startup area's instructions the
-  cases reach and the four none reaches. A case's record says where it starts: reset, or the
-  routine's address.
+- Pinned: where each case ends and the instructions it takes, the diagnostic word a fault that
+  stays leaves, the startup area's instructions the cases reach and the four none reaches. A case's
+  record says where it starts: reset, or the routine's address.
 """
 from cdblock import binding
+from cdblock.host import RunError
 
 from . import areas
-from .common import Suite, board
+from .checks import SETUP_BESIDE
+from .common import EmulatorError, Suite, board
 from .pins import Pins
-from .state import RETURN, STARTUP_CARD_TEST, answer_startup_card_test, fill, start_cpu
+from .state import CARD_ROM, RETURN, STARTUP_CARD_TEST, answer_startup_card_test, fill, start_cpu
 
 # Task 1's entry, the serial monitor's entry, the runtime initialization that follows the choice of
 # mode, and the start of a pass of the self-tests.
@@ -35,10 +37,8 @@ FAULTS = (0x746, 0x748, 0x768, 0x76E, 0x774, 0x77A, 0x794, 0x7A6, 0x7B8, 0x812, 
 REGISTER_CHECKS = (0x082C, 0x0838)
 # What startup calls outside its area: the disc extension's reset, the loaders' cleanup, and the
 # scheduler's selection and dispatch.
-BESIDE = [(0x19D4, 0x19EC), (0x1AD6, 0x1B06), (0x10A8, 0x1106), (0x1118, 0x1130), (0x11AA, 0x11AE)]
+BESIDE = [(0x19D4, 0x19EC), (0x1AD6, 0x1B06)] + SETUP_BESIDE
 STARTUP = areas.ranges("startup")
-# A card is in. Startup reads nothing of its ROM.
-CARD_ROM = bytes(16)
 
 
 def new_board(image, flags=0):
@@ -100,7 +100,7 @@ def run_startup(bd, fault_pc=None, transient=False, missing=0, stop_at_choice=Fa
     while True:
         exit_reason, pc = bd.run(100_000_000, from_stop)
         if exit_reason != binding.EXIT_STOP:
-            raise RuntimeError(f"exit {exit_reason} at 0x{pc:08x}: {bd.error()}")
+            raise RunError(f"exit {exit_reason} at 0x{pc:08x}: {bd.error()}")
         from_stop = True
         faulted = pc == fault_pc and (not transient or attempts == 1)
         if pc == ATTEMPT:
@@ -140,18 +140,18 @@ def handoff(case, bd):
     case.check(not bd.log(binding.LOG_EXCEPTION), "the first task entered by RTE with no exception taken")
 
 
-def run(context):
-    suite = Suite("startup")
-    if "cdb105" not in context.dumps.roms:
-        suite.skip("every case: needs cdb105.bin")
-        return [suite]
-    image = context.dumps.rom("cdb105")
+def run_rom(revision, context):
+    suite = Suite(f"startup-{revision}")
+    if revision not in context.dumps.roms:
+        suite.skip(f"every case: needs {revision}.bin")
+        return suite
+    image = context.dumps.rom(revision)
     pins = Pins(suite, context.write_pins)
     covered, ends = set(), set()
 
-    def finish(case, bd, end, start="reset"):
+    def finish(case, bd, end, start="reset", **figures):
         case.info["start"] = start
-        pins.case(case, exitPc=f"{end:08x}", instructions=bd.instructions)
+        pins.case(case, exitPc=f"{end:08x}", instructions=bd.instructions, **figures)
         covered.update(bd.coverage(0, 0x10000))
         ends.add(end)
         bd.close()
@@ -159,8 +159,8 @@ def run(context):
     def attempt(case, body):
         try:
             body()
-        except Exception as error:  # a run that ends on an error fails its case
-            case.failures.append(str(error))
+        except (RunError, EmulatorError) as error:
+            case.check(False, f"failed: {error}")
 
     # Reset to the first task, the card in and passing its test.
     case = suite.case("reset-to-first-task")
@@ -201,10 +201,11 @@ def run(context):
             handoff(case, bd)
             case.check(attempts == 3 and (bd.peek8(0x0F00027D) & 0x80) != 0 and bd.peek32(0x0F000000) != 0,
                        "three attempts, the hardware error bit and a diagnostic bit set")
-            finish(case, bd, end)
+            # Which bit is the fault's own: pinned.
+            finish(case, bd, end, diagnostics=f"{bd.peek32(0x0F000000):08x}")
         attempt(case, persistent)
 
-    case = suite.case("transient-buffer-fault")
+    case = suite.case("transient-read-fault-0000087a")
 
     def transient():
         bd = new_board(image)
@@ -272,4 +273,8 @@ def run(context):
     pins.total("unvisitedPcs", [f"{p:08x}" for p in sorted(startup_pcs - covered)])
     pins.total("exitPcs", [f"{p:08x}" for p in sorted(ends)])
     pins.close()
-    return [suite]
+    return suite
+
+
+def run(context):
+    return [run_rom(revision, context) for revision in areas.REVISIONS]

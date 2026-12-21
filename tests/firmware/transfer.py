@@ -1,4 +1,5 @@
-"""Data transfers between the firmware and the host on CDB105, on a bench at the sector data layer.
+"""Data transfers between the firmware and the host on CDB104 and CDB105, on a bench at the sector
+data layer.
 
 - The TOC with 02 and the Q record with 20: the drive is started through the link from the fed
   drive (the TOC from lead-in reports, a seek, a pause), the words move on DMA channel 1 from the
@@ -10,10 +11,12 @@
 - Pinned: where each case ends, its instructions from idle, the words moved to the host and taken
   from the FIFO and the responses, and the area's instructions the cases reach.
 """
+from cdblock.host import RunError
+
 from . import areas
-from .bench import CHCR1, IDLE, SAR1, TCR1, Bench, bcd, require
+from .bench import CHCR1, IDLE, SAR1, TCR1, Bench, Failure, bcd, require
 from .checks import STOPS as SETUP_STOPS
-from .common import Suite
+from .common import EmulatorError, Suite
 from .pins import Pins
 
 # The message post's two diagnostic ends, beside the setup's stops.
@@ -460,22 +463,28 @@ CASES = [
 ]
 
 
-def run(context):
-    suite = Suite("transfer")
-    if "cdb105" not in context.dumps.roms:
-        suite.skip("every case: needs cdb105.bin")
-        return [suite]
-    image = context.dumps.rom("cdb105")
+def run_rom(revision, context):
+    suite = Suite(f"transfer-{revision}")
+    if revision not in context.dumps.roms:
+        suite.skip(f"every case: needs {revision}.bin")
+        return suite
+    image = context.dumps.rom(revision)
     pins = Pins(suite, context.write_pins)
     covered = set()
     for name, body in CASES:
         case = suite.case(name)
         case.info["start"] = "reset, a record changed on the way" if body is get_start_without_sector else "reset"
-        b = Bench(image, "sectordata", STOPS)
+        try:
+            b = Bench(image, "sectordata", STOPS)
+        except (RunError, EmulatorError) as error:
+            case.check(False, f"failed: {error}")
+            continue
         try:
             body(b)
-        except Exception as error:  # a failed requirement or a run that ends on an error
-            case.failures.append(f"{type(error).__name__}: {error}")
+        except (Failure, RunError, EmulatorError) as error:
+            case.check(False, f"failed: {error}")
+        stray = b.stray_writes()
+        case.check(not stray, f"a device register written outside the layer's: {stray[:4]}")
         covered.update(b.bd.coverage(0, 0x10000))
         pins.case(case, exitPc=f"{b.exit:08x}", instructions=b.bd.instructions - b.start, hostWords=len(b.host_words),
                   portWords=b.port_taken(), responses=["".join(f"{w:04x}" for w in r) for r in b.responses])
@@ -484,4 +493,8 @@ def run(context):
     pins.total("distinctPcs", len(covered & transfer_pcs))
     pins.total("unvisitedPcs", [f"{p:08x}" for p in sorted(transfer_pcs - covered)])
     pins.close()
-    return [suite]
+    return suite
+
+
+def run(context):
+    return [run_rom(revision, context) for revision in areas.REVISIONS]

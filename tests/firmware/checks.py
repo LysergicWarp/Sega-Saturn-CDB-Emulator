@@ -1,6 +1,8 @@
-"""What a test allows a run: the code it may execute and the memory it may write. A run that leaves
-either ends with the board's error, which fails the case. The device registers are watched, so a
-case can count and order a run's accesses to them.
+"""What a test allows a run: the code it may execute, and the memory and the device registers it
+may write. A run that leaves the code, or writes the on-chip RAM or the buffer RAM outside its
+areas, ends with the board's error, which fails the case. The board does not hold writes to the
+device registers to the areas: they are watched, so a case can count and order a run's accesses to
+them, and a test fails a case whose run wrote a register outside them.
 
 The allowances come in layers, each adding to the one before it: the tasks' setup first, then the
 host's commands, disc authentication, the drive, playback, reads, data transfer and sector data. A
@@ -26,9 +28,9 @@ SETUP_WRITES = [(0x0F000000, 0x0F001000), (0x09074210, 0x09074E10), (0x0907ADB0,
 
 # Each layer: its name, its areas, the code it allows beside them and the memory it adds.
 LAYERS = [
-    # The rest of the scheduler. The MPEG state in the buffer RAM, the card register task 8 sets,
-    # the interface chip's registers and what else the commands write.
-    ("event", ("interface", "task5", "task6", "event"), [(0x102E, 0x1058), (0x117C, 0x11AE)],
+    # The whole scheduler. The MPEG state in the buffer RAM, the card register task 8 sets, the
+    # interface chip's registers and what else the commands write.
+    ("event", ("interface", "task5", "task6", "event"), areas.ranges("scheduler"),
      [(0x090752A0, 0x090753EC), (0x0A10001A, 0x0A10001C), (0x0A000004, 0x0A00000C), (0x0A00001A, 0x0A00001C),
       (0x05FFFF86, 0x05FFFF88), (0x09000000, 0x09000204), (0x09000210, 0x09000230), (0x05FFFEC2, 0x05FFFEC3),
       (0x05FFFF23, 0x05FFFF25), (0x0A000010, 0x0A000018)]),
@@ -45,7 +47,7 @@ LAYERS = [
       (0x09000200, 0x09000210)]),
     # The startup routines a restart calls. ITU0..2's TIER and TSR, TIOR4, DMAOR, CHCR0..3 and the
     # interface words 0x0a000002 and 0x0a00000c.
-    ("playback", ("playback",), [(0x06BC, 0x06E4), (0x1058, 0x10A8), (0x2388, 0x23B8)],
+    ("playback", ("playback",), [(0x06BC, 0x06E4), (0x1058, 0x109C), (0x2388, 0x23B8)],
      [(0x05FFFF06, 0x05FFFF08), (0x05FFFF10, 0x05FFFF12), (0x05FFFF1A, 0x05FFFF1C), (0x05FFFF33, 0x05FFFF34),
       (0x05FFFF48, 0x05FFFF4A), (0x05FFFF4E, 0x05FFFF50), (0x05FFFF5E, 0x05FFFF60), (0x05FFFF6E, 0x05FFFF70),
       (0x05FFFF7E, 0x05FFFF80), (0x0A000002, 0x0A000004), (0x0A00000C, 0x0A00000E)]),
@@ -86,6 +88,14 @@ def watch(bd, ranges):
 def accesses(bd, kind, ranges=IO, start=0):
     """The logged accesses of one kind in ranges, from log index start."""
     return [e for e in bd.log(kind, start) if areas.inside(e.address, ranges)]
+
+
+def stray_writes(bd, writes):
+    """The logged writes to the device registers that no one of writes holds whole, each as its PC
+    and its address."""
+    def allowed(e):
+        return any(start <= e.address and e.address + e.size <= end for start, end in writes)
+    return [f"0x{e.pc:04x} to 0x{e.address:08x}" for e in accesses(bd, binding.LOG_WRITE) if not allowed(e)]
 
 
 def tally(entries):

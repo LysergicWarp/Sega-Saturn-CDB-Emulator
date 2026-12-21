@@ -26,6 +26,8 @@ STARTUP_CARD_TEST = 0xA3B8
 # A card answers with data requests on both lines past the channels' two words, which leaves the
 # capture flags set, and with its video interrupt.
 STARTUP_CARD_REQUESTS = 3
+# A card is in. Startup reads nothing of its ROM.
+CARD_ROM = bytes(16)
 
 
 def fill(bd, ram=0xA5, buffer=0xA5):
@@ -99,11 +101,10 @@ def answer_startup_card_test(bd, missing=0):
         bd.card_request(binding.CARD_AUDIO, STARTUP_CARD_REQUESTS)
 
 
-def idle_board(image, card_rom=bytes(16)):
+def idle_board(image):
     """A board run from the declared start to the firmware's idle loop: a card in and passing the
-    startup card test, the data port holding the four words of startup's interface data test.
-    Startup reads nothing of the card's ROM."""
-    bd = board(image, card_rom=card_rom)
+    startup card test, the data port holding the four words of startup's interface data test."""
+    bd = board(image, card_rom=CARD_ROM)
     fill(bd)
     start_cpu(bd)
     bd.host_port_push(STARTUP_PORT_WORDS)

@@ -45,12 +45,13 @@ user which, and what is missing.
 - One issue a pull request. The issue's proposed change is the scope.
 - The rules for the code are in [CONTRIBUTING.md](CONTRIBUTING.md#rules-for-the-code). The first
   three decide most rejections: no firmware addresses in `src/` and `include/`, the hardware as it
-  is, nothing derived from a ROM.
+  is, no ROM contents.
 - A hardware fact comes from the manuals the README names, with the section and the printed page.
   Look it up. Do not write one from memory.
 - Behaviour the manuals leave open is marked unconfirmed in the code and in the README.
-- Do not change an existing test, or a count it expects, to make a run pass. A test that fails
-  after your change shows what the change broke.
+- Do not change an existing test to make a run pass. A test that fails after your change shows
+  what the change broke. A pinned figure your change moves is rewritten with `--write-pins`, and
+  the pull request names each one and why it moved.
 
 ## Reporting
 

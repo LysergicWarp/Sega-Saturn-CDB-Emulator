@@ -9,12 +9,13 @@ the repository's dumps/ by default. The run names each dump missing, then each t
 its dumps allow. The extension cases assemble the example extensions with the binutils
 CDBLOCK_BINUTILS names, the first of sh-elf- and sh2eb-elf- on PATH or the Dockerfile's in
 build/binutils/, and are skipped without them. Each test writes its results to results-TEST.json in
-the --out folder, build/firmware-tests by default, the decoder one file for each revision. Exits
-with 1 when a case fails or a pinned total differs, and with 2 when --dumps names no folder.
+the --out folder, build/firmware-tests by default, the decoder and the five tests from startup on
+one file for each revision they run on. Exits with 1 when a case fails or a pinned total differs,
+and with 2 when --dumps names no folder.
 
-startup, idle, interface, event and transfer keep their pinned figures in tests/firmware/pins/.
---write-pins writes those files from the run in place of comparing with them, and prints each
-figure that changed.
+decoder, package, image and the five tests from startup on keep the figures they pin in
+tests/firmware/pins/. --write-pins writes those files from the run in place of comparing with
+them, and prints each figure that changed.
 """
 import argparse
 import importlib
@@ -45,7 +46,7 @@ def main(argv=None):
     parser.add_argument("--dumps", type=pathlib.Path, default=REPOSITORY / "dumps")
     parser.add_argument("--out", type=pathlib.Path, default=REPOSITORY / "build" / "firmware-tests")
     parser.add_argument("--write-pins", action="store_true",
-                        help="write each test's pinned figures from this run, in tests/firmware/pins/")
+                        help="write the tests' pinned figures from this run, in tests/firmware/pins/")
     parser.add_argument("tests", nargs="*", metavar="TEST", help=", ".join(TESTS))
     args = parser.parse_args(argv)
     unknown = [name for name in args.tests if name not in TESTS]
@@ -66,6 +67,8 @@ def main(argv=None):
             passed, mismatched = suite.summary()
             (args.out / f"results-{suite.name}.json").write_text(json.dumps(suite.record(), indent=1))
             print(f"{suite.name}: {passed}/{len(suite.cases)} cases, {time.monotonic() - started:.0f} s", flush=True)
+            for note in suite.notes:
+                print(f"  {note}")
             for case in suite.cases:
                 for failure in case.failures[:4]:
                     print(f"  {case.name}: {failure}")

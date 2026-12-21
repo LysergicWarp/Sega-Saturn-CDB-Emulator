@@ -1,5 +1,5 @@
-"""Task 8's setup and message dispatch on CDB105: the MPEG state cleared, the card register set, the
-wait for a message, and the dispatch of one through the task's table.
+"""Task 8's setup and message dispatch on CDB104 and CDB105: the MPEG state cleared, the card
+register set, the wait for a message, and the dispatch of one through the task's table.
 
 - Reset runs on through the first eight tasks' setups and waits to task 5's entry, the devices
   answered as in the startup test.
@@ -14,14 +14,16 @@ wait for a message, and the dispatch of one through the task's table.
   instructions the cases reach, which is all of them.
 """
 from cdblock import binding, host
+from cdblock.host import RunError
 
 from . import areas
-from .checks import IO, SETUP_BESIDE, SETUP_WRITES, STOPS, TASK_ENTRIES, accesses, allow, tally, watch
-from .common import Suite, board
+from .checks import (IO, SETUP_BESIDE, SETUP_WRITES, STOPS, TASK_ENTRIES, accesses, allow, stray_writes, tally,
+                     watch)
+from .common import EmulatorError, Suite, board
 from .pins import Pins
 from .startup import BESIDE, FIRST_TASK
-from .state import (CURRENT, HEADS, RETURN, STARTUP_CARD_TEST, STARTUP_PORT_WORDS, TARGET, answer_startup_card_test,
-                    entered, fill, frame, mailbox, poke32, record, start_cpu)
+from .state import (CARD_ROM, CURRENT, HEADS, RETURN, STARTUP_CARD_TEST, STARTUP_PORT_WORDS, TARGET,
+                    answer_startup_card_test, entered, fill, frame, mailbox, poke32, record, start_cpu)
 
 TASK5 = 0x4594
 ENDS = (set(STOPS) - {0xA010}) | {TASK5}
@@ -37,7 +39,6 @@ MEMORY = [(0x0F000000, 0x0F001000), (0x09000000, 0x09080000)]
 CLEAR_STORES = (0xA4D8, 0xA4E6)
 # Task 8's dispatch table: six entries, and the longword after them, which offset 24 reads.
 DISPATCH_TABLE, DISPATCH_ENTRIES = 0xA034, 7
-CARD_ROM = bytes(16)
 
 
 class Run:
@@ -102,8 +103,7 @@ def task8_message(bd, word):
 
 
 def reset_through_waits(case, bd):
-    entered(bd, 0x0428)
-    bd.poke(0x0F000000, b"\xa5" * 0x1000)
+    fill(bd)
     start_cpu(bd)
     for start, end in areas.ranges("startup") + BESIDE:
         bd.add_code_range(start, end)
@@ -194,12 +194,12 @@ def disc_hook(case, bd):
     return result
 
 
-def run(context):
-    suite = Suite("interface")
-    if "cdb105" not in context.dumps.roms:
-        suite.skip("every case: needs cdb105.bin")
-        return [suite]
-    image = context.dumps.rom("cdb105")
+def run_rom(revision, context):
+    suite = Suite(f"interface-{revision}")
+    if revision not in context.dumps.roms:
+        suite.skip(f"every case: needs {revision}.bin")
+        return suite
+    image = context.dumps.rom(revision)
     pins = Pins(suite, context.write_pins)
     covered = set()
     targets = [int.from_bytes(image[DISPATCH_TABLE + 4 * n:DISPATCH_TABLE + 4 * n + 4], "big")
@@ -218,12 +218,18 @@ def run(context):
         try:
             result = body(case, bd)
             covered.update(result.visited)
+            stray = stray_writes(bd, WRITES)
+            case.check(not stray, f"a device register written outside the allowed ones: {stray[:4]}")
             pins.case(case, exitPc=f"{result.exit:08x}", instructions=bd.instructions, traps=result.traps)
-        except Exception as error:  # a run that ends on an error fails its case
-            case.failures.append(str(error))
+        except (RunError, EmulatorError) as error:
+            case.check(False, f"failed: {error}")
         bd.close()
     interface_pcs = areas.pcs(INTERFACE)
     pins.total("distinctPcs", len(covered & interface_pcs))
     pins.total("unvisitedPcs", [f"{p:08x}" for p in sorted(interface_pcs - covered)])
     pins.close()
-    return [suite]
+    return suite
+
+
+def run(context):
+    return [run_rom(revision, context) for revision in areas.REVISIONS]

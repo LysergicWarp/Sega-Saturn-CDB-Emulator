@@ -45,11 +45,10 @@ run in the `Dockerfile`'s image. A first pull request's checks run once a mainta
 
 `make firmware-test` needs the dumps, so it runs on your machine, with the CDB105 dump in `dumps/`
 ([dumps/README.md](dumps/README.md)). The dumps are not in the repository and never go into it.
-CDB105 is required: disc authentication and the area tests run on it alone, and so do most of the
-package's cases.
-Each other revision adds its own decoder and package cases. The pull request carries the run's
-summary and names the revisions that ran, and a test that skipped is not a test that passed. A
-change to the MPEG card's side needs a card ROM as well.
+CDB105 is required: disc authentication runs on it alone, and so do most of the package's cases.
+Each other revision adds its own decoder and package cases, and CDB104 its area tests. The pull
+request carries the run's summary and names the revisions that ran, and a test that skipped is not
+a test that passed. A change to the MPEG card's side needs a card ROM as well.
 
 Once the builds and those checks pass, the pull request's `firmware-tests` check waits for a
 maintainer, who runs the firmware tests on it merged with `main`, with every dump. A merge needs
@@ -100,18 +99,16 @@ not carry the label. The code and the README then mark it unconfirmed.
   memory map, the interface chip's and the card's registers. What a revision needs goes in its
   profile in `cdblock/`.
 - The library models a thing as the hardware has it, not as a host emulator would like to use it.
-- No ROM contents go in: no dump, no firmware code, no disassembly and no table copied from one, in
-  the sources, the tests or the pull request. A firmware test may name what the firmware
-  documentation names: addresses of code and data, code ranges, and the figures a run gives, such
-  as its instruction count.
+- No ROM contents go in: no dump, no firmware code and no disassembly, in the sources, the tests or
+  the pull request. A firmware test may name what the firmware documentation names: addresses of
+  code and data, code ranges, and the figures a run gives, such as its instruction count.
 - The README changes with the code: what the library models, what it does not, and every line
   that marks something unconfirmed.
 - A change to the C API changes `cdblock.h`, the Python binding and the README together.
 - No versioning: no size fields in structs, no state format version, no reserved fields, no
   compatibility code and no changelog.
 - Warnings are errors, and the code has no undefined behaviour.
-- The library has no outside dependencies. The Python side needs 3.9 and its standard library
-  only.
+- The library has no outside dependencies. The Python side needs its standard library only.
 - A comment states what the hardware or the code does. It names no issue or pull request.
 - Code or a design taken from another project needs a licence that fits BSD-3-Clause and its entry
   in [CREDITS.md](CREDITS.md). A contribution is under the repository's [licence](LICENSE).

@@ -5,10 +5,15 @@ areas/cdb105.txt names the area of each range of CDB105's code. An area is what 
 startup, a task's setup, a group of host commands. The scheduler, the lock services, the loaders,
 the header parser and the payload decoder are areas too, which the tests of other areas allow
 beside their own.
+
+CDB104 has CDB105's layout: it differs in one branch target, the version number and the checksum
+word. The ranges, and every address the area tests name, are both revisions'.
 """
 import pathlib
 
 HERE = pathlib.Path(__file__).resolve().parent
+# The revisions the area tests run on.
+REVISIONS = ("cdb104", "cdb105")
 
 _areas = {}
 
