@@ -1329,7 +1329,8 @@ has that name, as on Windows.
   sheet, each sheet refused, and on CDB105 the TOC and disc authentication, sectors read through
   `10`, an ISO 9660 volume's root and files through `70` to `74`, audio plays, a read into a
   pregap, sectors written over an image, a tray closed on another image, a saved state's size, an
-  image whose header names a disc extension and `--disc` on the command line.
+  image whose header names a disc extension and `--disc` on the command line, there also with an
+  image that carries the bootstrap example as its extension.
 
 Thirteen more run one area of the firmware's code each, with the events given by the test one at
 a time. A run is allowed its area's code, and the memory and the device registers that code writes,

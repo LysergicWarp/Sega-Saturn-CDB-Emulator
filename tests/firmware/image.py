@@ -38,6 +38,9 @@ On CDB105, strict with no card, each case on a copy of one booted board:
 - The command line: --disc prints disc authentication's result, with a card before the card's
   steps, and for the image with an extension the CD block revision and the transfers missed. A
   scenario finds the drive, and a refused sheet or an unknown revision ends the run before boot.
+- The command line with an image whose extension is the bootstrap example: result 4, the example's
+  CD block revision, the transfers missed and 93 for the card code the extension installed. This
+  needs binutils.
 """
 from cdblock import binding, strict
 from cdblock import extension as extensions
@@ -46,8 +49,8 @@ from cdblock.disc import (AUDIO_TRACK, DATA, DATA_TRACK, EXTENSION_FIELDS, FIRST
 from cdblock.host import DRDY, EFLS, PEND, REJECT, Host, RunError
 
 from .common import PROFILES, EmulatorError, Suite, board
-from .package import (HARNESS_FLAGS, PLAY_OVERSHOOT, SECTOR_CYCLES, cli_status, get_toc, idle_for, q_bytes, refuses,
-                      samples, take_words, toc)
+from .package import (BOOTSTRAP, BOOTSTRAP_REVISION, EXTENSION_RESULT, HARNESS_FLAGS, PLAY_OVERSHOOT, SECTOR_CYCLES,
+                      cli_status, get_toc, idle_for, q_bytes, refuses, run_text, samples, take_words, toc)
 from .pins import Pins
 
 # The volume the suite builds: the descriptor 16 sectors in, where the firmware reads it at frame
@@ -698,16 +701,22 @@ def check_state(rom, folder):
     return body
 
 
-def extension_image(folder):
-    """The sheet of the volume with a disc extension its header names, and the extension's payload."""
-    code = bytearray(EXTENSION_HEADER)
-    code[0x44] = EXTENSION_REVISION
-    payload = extensions.payload.encode(bytes(code))
+def extension_sheet(folder, name, payload):
+    """The sheet name.cue of the volume with payload as the disc extension its header names."""
     data = bytearray(volume()[0])
     data[EXTENSION_FIELDS:EXTENSION_FIELDS + 8] = ((FIRST + EXTENSION_SECTOR).to_bytes(4, "big")
                                                    + len(payload).to_bytes(4, "big"))
     data[EXTENSION_SECTOR * DATA:EXTENSION_SECTOR * DATA + len(payload)] = payload
-    return put(folder, "extension.cue", single("extension.iso"), extension_iso=bytes(data)), payload
+    return put(folder, f"{name}.cue", single(f"{name}.iso"), **{f"{name}_iso": bytes(data)})
+
+
+def extension_image(folder):
+    """The sheet of the volume with a loader header alone as its disc extension, and the extension's
+    payload."""
+    code = bytearray(EXTENSION_HEADER)
+    code[0x44] = EXTENSION_REVISION
+    payload = extensions.payload.encode(bytes(code))
+    return extension_sheet(folder, "extension", payload), payload
 
 
 def check_extension(rom, folder):
@@ -789,6 +798,24 @@ def check_cli(suite, dumps, folder):
     case.check(status == 2 and "known revision" in errors, f"an image for an unknown dump: {status}, {errors.strip()}")
 
 
+def check_bootstrap(suite, dumps, folder):
+    """The bootstrap example as an image's extension, through the command line. The image carries the
+    payload alone, so the run declares the whole disc extension area and the expansion area."""
+    case = suite.case("cdb105 bootstrap disc extension from an image")
+    try:
+        carried = extensions.from_disc_code(BOOTSTRAP)
+    except extensions.ExtensionError as error:
+        case.check(False, str(error))
+        return
+    sheet = extension_sheet(folder, "bootstrap", carried.payload)
+    text = run_text(case, "the run", ["--firmware", dumps.roms["cdb105"], "--disc", sheet])
+    said = EXTENSION_RESULT.search(text)
+    if case.check(said, f"result line: {text.strip()[-300:]}"):
+        case.equal(int(said.group(1), 16), BOOTSTRAP_REVISION, "the CD block revision 01 gives")
+        case.check(int(said.group(2)) > 0, "no link transfer missed over the extension")
+        case.check("93 card on" in text, "93 not sent for the card code the image's extension installed")
+
+
 def run(context):
     suite = Suite("image")
     if "cdb105" not in context.dumps.roms:
@@ -816,6 +843,10 @@ def run(context):
     bench.run("cdb105 disc extension", check_extension(rom, folder))
     bench.base.close()
     check_cli(suite, context.dumps, folder)
+    if context.binutils:
+        check_bootstrap(suite, context.dumps, folder)
+    else:
+        suite.skip("the bootstrap disc extension from an image: no sh-elf- or sh2eb-elf- binutils")
     pins = Pins(suite, context.write_pins)
     pins.total("cases", len(suite.cases))
     pins.close()
