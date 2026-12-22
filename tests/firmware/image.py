@@ -31,13 +31,18 @@ On CDB105, strict with no card, each case on a copy of one booted board:
   disc built by calls that disc's alone.
 - A state saved with an image of 10 sectors in the drive has the size of one saved with an image
   of 10,000, and a board that loads it reads the drive's own sectors.
+- An image whose header names a disc extension, a loader header alone: the image gives what its
+  header names, E0 and E1 give result 4 with the link transfers missed while the firmware decodes
+  the extension counted, and 01 gives the extension's CD block revision. With the header's fields
+  written over, the image names none.
 - The command line: --disc prints disc authentication's result, with a card before the card's
-  steps, a scenario finds the drive, and a refused sheet or an unknown revision ends the run before
-  boot.
+  steps, and for the image with an extension the CD block revision and the transfers missed. A
+  scenario finds the drive, and a refused sheet or an unknown revision ends the run before boot.
 """
 from cdblock import binding, strict
-from cdblock.disc import (AUDIO_TRACK, DATA, DATA_TRACK, FIRST, IDENTIFIER, MAKER, PREGAP, PRODUCT, SECTOR, SUBCODE,
-                          Disc, Drive, Image, SheetError, sector)
+from cdblock import extension as extensions
+from cdblock.disc import (AUDIO_TRACK, DATA, DATA_TRACK, EXTENSION_FIELDS, FIRST, IDENTIFIER, MAKER, PREGAP, PRODUCT,
+                          SECTOR, SUBCODE, Disc, Drive, Image, Named, SheetError, sector)
 from cdblock.host import DRDY, EFLS, PEND, REJECT, Host, RunError
 
 from .common import PROFILES, EmulatorError, Suite, board
@@ -62,6 +67,10 @@ MUSIC, INDEX_2, INDEX_3, PLAYED_FROM, PLAYED = 600, 200, 300, 20, 20
 PREGAP_BEFORE, PREGAP_AFTER = 10, 40
 # The state case's images.
 SMALL, LARGE = 10, 10_000
+# The extension case's image: the volume with a disc extension in the sector EXTENSION_SECTOR of
+# its file. The extension is a loader header alone, 0x48 bytes: no vector table, entry or callback,
+# and EXTENSION_REVISION in the byte at +0x44, which makes the loader keep it.
+EXTENSION_SECTOR, EXTENSION_HEADER, EXTENSION_REVISION = 40, 0x48, 0xA5
 
 
 def bcd(value):
@@ -441,7 +450,7 @@ def check_toc(rom, folder):
         image = Image(folder / "volume.cue", rom)
         _, host, drive = start(image)
         case.equal(get_toc(host), toc(image.tracks, image.lead_out), "the TOC of the volume's image")
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 4, "E1's result on the volume's image")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 4, "E1's result on the volume's image")
         image.close()
         image = Image(folder / "flags.cue", rom)
         _, host, drive = start(image)
@@ -457,14 +466,14 @@ def check_read(rom, folder):
         data, _ = volume()
         image = Image(folder / "volume.cue", rom)
         _, host, drive = start(image)
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 4, "E1's result")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 4, "E1's result")
         case.check(read(host, drive, 0, FIRST + FILES_FROM, 12) == data[FILES_FROM * DATA:(FILES_FROM + 12) * DATA],
                    "the sectors read of a MODE1/2048 track differ from the file's")
         image.close()
 
         image = Image(folder / "three.cue", rom)
         _, host, drive = start(image)
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result on the image without a header")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result on the image without a header")
         case.check(read(host, drive, 0, FIRST + 4, 8) == b"".join(filler(n) for n in range(4, 12)),
                    "the sectors read of a MODE1/2352 track differ from the file's")
         image.close()
@@ -474,7 +483,7 @@ def check_read(rom, folder):
         image = Image(folder / "mode2.cue", rom)
         held = (folder / "mode2.bin").read_bytes()
         _, host, drive = start(image)
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result on the mode 2 image")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result on the mode 2 image")
         drive.read_sectors(0, FIRST, 2)
         got = as_bytes(host.get(0, 0, 2, (DATA + FORM2) // 2))
         case.check(got == held[24:24 + DATA] + held[SECTOR + 24:SECTOR + 24 + FORM2],
@@ -488,7 +497,7 @@ def check_file_system(rom, folder):
         data, files = volume()
         image = Image(folder / "volume.cue", rom)
         _, host, drive = start(image)
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 4, "E1's result")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 4, "E1's result")
         host.command([0x7000, 0, 1 << 8 | 0xFF, 0xFFFF], EFLS, "70 change directory")
         scope = host.command([0x7200, 0, 0, 0], name="72 get file system scope")
         case.equal([scope[0] & 0xFF, *scope[1:]], [0, len(files), 0x0100, 2],
@@ -573,7 +582,7 @@ def check_pregap(rom, folder):
             """The read on disc: the drive commands the firmware sends, whether a report carried
             the pregap's index 0, the position it ends at and the sectors the host gets."""
             bd, host, drive = start(disc)
-            result = drive.authenticate(CHECK_PARTITION) & 0xFF
+            result = drive.authenticate(CHECK_PARTITION).result & 0xFF
             mark = bd.log_count()
             drive.read_sectors(0, first, count)
             host.idle_until(lambda: bd.host_response()[0] >> 8 & 0x0F == 1, "the pause after the read")
@@ -610,7 +619,7 @@ def check_overlay(rom, folder):
         image.write(FIRST + 30, written)
         image.unreadable(FIRST + 32, 1, 0x02)
         bd, host, drive = start(image)
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result")
         mark = bd.log_count()
         expected = data[28 * DATA:30 * DATA] + written + data[31 * DATA:36 * DATA]
         case.check(read(host, drive, 0, FIRST + 28, 8) == expected,
@@ -633,13 +642,13 @@ def check_tray(rom, folder):
         built.write(FIRST + 20, b"built by calls".ljust(DATA, b"\0"))
         _, host, drive = start(first)
         case.equal(get_toc(host), toc(first.tracks, first.lead_out), "the first image's TOC")
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result on the first image")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result on the first image")
         case.check(read(host, drive, 0, FIRST + 20, 2) == data[20 * DATA:22 * DATA], "the first image's sectors differ")
         drive.open_tray()
         drive.change(second)
         drive.close_tray()
         case.equal(get_toc(host), toc(second.tracks, second.lead_out), "the second image's TOC")
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result on the second image")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result on the second image")
         case.check(read(host, drive, 1, FIRST + 20, 2) == filler(1020) + filler(1021), "the second image's sectors differ")
         # A disc built by calls takes nothing from the image that left: its own sector, then one it
         # does not hold, which the second image's file does.
@@ -647,7 +656,7 @@ def check_tray(rom, folder):
         drive.change(built)
         drive.close_tray()
         case.equal(get_toc(host), toc(built.tracks, built.lead_out), "the TOC of the disc built by calls")
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result on the disc built by calls")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result on the disc built by calls")
         case.check(read(host, drive, 2, FIRST + 20, 2) == b"built by calls".ljust(DATA, b"\0") + bytes(DATA),
                    "the disc built by calls: not its own sector and an empty one")
         first.close()
@@ -670,7 +679,7 @@ def check_state(rom, folder):
             if sectors == SMALL:
                 # A board that loads the state has the tracks and no image: it reads the drive's own
                 # sector where the board that saved it reads the file's.
-                case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result")
+                case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result")
                 state = bd.save()
                 other = board(rom, flags=HARNESS_FLAGS)
                 strict.apply(other, PROFILES["cdb105"], None)
@@ -689,10 +698,54 @@ def check_state(rom, folder):
     return body
 
 
+def extension_image(folder):
+    """The sheet of the volume with a disc extension its header names, and the extension's payload."""
+    code = bytearray(EXTENSION_HEADER)
+    code[0x44] = EXTENSION_REVISION
+    payload = extensions.payload.encode(bytes(code))
+    data = bytearray(volume()[0])
+    data[EXTENSION_FIELDS:EXTENSION_FIELDS + 8] = ((FIRST + EXTENSION_SECTOR).to_bytes(4, "big")
+                                                   + len(payload).to_bytes(4, "big"))
+    data[EXTENSION_SECTOR * DATA:EXTENSION_SECTOR * DATA + len(payload)] = payload
+    return put(folder, "extension.cue", single("extension.iso"), extension_iso=bytes(data)), payload
+
+
+def check_extension(rom, folder):
+    def body(case, start):
+        sheet, payload = extension_image(folder)
+        named = Named(FIRST + EXTENSION_SECTOR, len(payload), [(extensions.DISC_LOAD, extensions.DISC_END)])
+        image = Image(sheet, rom)
+        case.equal(image.named_extension(), named, "the extension the image's header names")
+        refuses(case, lambda: image.extension(extensions.DiscExtension("none", b"", payload, []), FIRST + 50),
+                ValueError, "no header", "an extension put on an image")
+        bd, host, drive = start(image)
+        case.equal(drive.named, named, "the extension the drive found as the image went in")
+        case.check(set(named.code_ranges) <= set(bd.code_ranges), "the extension's code not declared")
+        check = drive.authenticate(CHECK_PARTITION)
+        case.equal(check.result & 0xFF, 4, "E1's result")
+        case.check(check.missed > 0, "no link transfer missed while the firmware decoded the extension")
+        case.equal(host.hardware_info()["revision"], EXTENSION_REVISION, "the CD block revision 01 gives")
+        case.info["missed"] = check.missed
+        image.close()
+        # The header's sector written over the image without its two fields.
+        image = Image(sheet, rom)
+        image.write(FIRST, IDENTIFIER + MAKER + PRODUCT)
+        case.equal(image.named_extension(), None, "the extension named with the header written over")
+        _, host, drive = start(image)
+        check = drive.authenticate(CHECK_PARTITION)
+        case.check(check.result & 0xFF == 4 and check.missed == 0, f"the check with the header written over: {check}")
+        case.equal(host.hardware_info()["revision"], 0, "the CD block revision 01 gives without an extension")
+        image.close()
+        plain = Image(folder / "volume.cue", rom)
+        case.equal(plain.named_extension(), None, "the extension the volume's image names")
+        plain.close()
+    return body
+
+
 # Scenarios that find the drive with the image in it, and no drive without --disc.
 WITH_DISC = """\
 assert len(drive.disc.tracks) == 1 and drive.disc.lead_out == 214
-assert drive.authenticate(5) & 0xFF == 4
+assert drive.authenticate(5).result & 0xFF == 4
 drive.read_sectors(0, 150, 1)
 """
 WITHOUT_DISC = "assert drive is None\n"
@@ -705,6 +758,10 @@ def check_cli(suite, dumps, folder):
     case.check(status == 0 and "disc      volume.cue, 1 track, the lead-out" in text
                and "disc authentication result 4 (accepted), firmware ready" in text,
                f"an image: {status}, {text.strip()[-300:]}")
+    status, text, _ = cli_status(["--firmware", firmware, "--disc", folder / "extension.cue"])
+    said = f"disc authentication result 4 (accepted), CD block revision {EXTENSION_REVISION:02x}, "
+    case.check(status == 0 and said in text and " link transfers missed over the disc's extension, firmware ready" in text,
+               f"an image with a disc extension: {status}, {text.strip()[-300:]}")
     status, text, _ = cli_status(["--firmware", firmware, "--disc", folder / "overlay.cue"])
     case.check(status == 0 and "disc authentication result 2 (no Saturn header)" in text,
                f"an image without a header: {status}, {text.strip()[-300:]}")
@@ -756,6 +813,7 @@ def run(context):
     bench.run("cdb105 written over an image", check_overlay(rom, folder))
     bench.run("cdb105 tray and image change", check_tray(rom, folder))
     bench.run("cdb105 state", check_state(rom, folder))
+    bench.run("cdb105 disc extension", check_extension(rom, folder))
     bench.base.close()
     check_cli(suite, context.dumps, folder)
     pins = Pins(suite, context.write_pins)

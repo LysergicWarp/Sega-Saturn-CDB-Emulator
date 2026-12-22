@@ -53,6 +53,16 @@ known revision: strict, the clock skipping on at the profile's idle loop.
   refuses it.
 - A paused drive's link frames in the log on CDB105: every strobe has its entry, 13 a frame, each
   followed by the byte the SH-1 sends in answer, later on the clock and before the next strobe.
+- A disc extension on a disc built by calls: the bootstrap example as source, ELF and plain code,
+  the payload's sectors and the header's two fields, what the disc's header then names, a payload
+  the loader does not keep and the discs and code refused. These need binutils, as the next two.
+- The bootstrap example on every revision through --disc-extension: each form run the same without
+  a scenario, the disc accepted, the extension's revision from 01, the link transfers missed and 93,
+  then its scenario. With the lifecycle extension's card on the board, the check before the card's
+  load, and that scenario.
+- A disc extension on CDB105, strict: an instruction outside the code its disc declares fails the
+  run, a link transfer missed before the extension's first sector fails the check, and a disc put
+  in through the tray has its extension's code declared as one put in at first.
 
 The only device events raised here are the host's commands and transfers. The card, the timers and
 the drive act on their own.
@@ -62,12 +72,13 @@ import hashlib
 import io
 import os
 import pathlib
+import re
 
 from cdblock import __main__ as cli
 from cdblock import binding, strict
 from cdblock import extension as extensions
-from cdblock.disc import (DATA, DATA_TRACK, FIRST, LAST, LEAD_OUT, NO_DISC, OPEN, PAUSE, PREGAP, SECTOR, SUBCODE,
-                          Disc, Drive, q_symbols, sector)
+from cdblock.disc import (DATA, DATA_TRACK, EXTENSION_FIELDS, FIRST, LAST, LEAD_OUT, NO_DISC, OPEN, PAUSE, PREGAP,
+                          SECTOR, SUBCODE, Disc, Drive, Named, q_symbols, sector)
 from cdblock.host import CMOK, DCHG, DRDY, ESEL, HIRQ, MPCM, PEND, REJECT, WAIT, WAIT_CYCLES, Host, RunError
 
 from . import rw
@@ -77,6 +88,16 @@ from .pins import Pins
 EXAMPLES = pathlib.Path(__file__).resolve().parents[2] / "examples"
 LIFECYCLE = EXAMPLES / "lifecycle-extension.s"
 MODULE = EXAMPLES / "module-extension.s"
+# The bootstrap disc extension, its loader header's length and its CD block revision, byte +0x44.
+BOOTSTRAP = EXAMPLES / "bootstrap-disc-extension.s"
+BOOTSTRAP_HEADER, BOOTSTRAP_REVISION = 0x48, 0xB0
+# The drive's strobe period at which the SH-1 misses a link transfer during disc authentication,
+# one cycle under the shortest it keeps up with.
+SHORT_STROBE = 3_556
+# What a run without a scenario says of a disc whose header names an extension, and its last line.
+EXTENSION_RESULT = re.compile(r"disc authentication result 4 \(accepted\), CD block revision ([0-9a-f]{2}), "
+                              r"(\d+) link transfers missed over the disc's extension")
+RUN_TOTAL = re.compile(r"\. ([\d,]+) instructions, (\d+) violations")
 # Startup's diagnostic words: the address lines that failed, then bits 0..3 its interface and
 # buffer tests and bits 4..7 the card check.
 DIAGNOSTICS = 0x0F000000
@@ -434,7 +455,7 @@ def check_sector_provider(suite, dumps):
         bd.drive_disc_sector_provider(stop)
         drive = Drive(host)
         drive.insert(disc)
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result")
         # The drive took the disc's sectors as the disc went in: a write after that does not reach
         # it.
         held = disc.sectors[PROVIDED_FRAME_ADDRESS]
@@ -773,7 +794,7 @@ def check_tray(suite, dumps):
             case.check("the tray is closed" in str(error), f"raised {error}")
         case.check(drive.disc is first, "a refused change took the disc")
 
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result on the first disc")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result on the first disc")
         mark = bd.log_count()
         step = drive.open_tray()
         case.check(any(e.text.endswith("the tray open, not obeyed") for e in bd.log(binding.LOG_DRIVE_COMMAND, mark)),
@@ -784,7 +805,7 @@ def check_tray(suite, dumps):
         drive.change(second)
         drive.close_tray()
         case.check(get_toc(host) == toc(CHANGED_TRACKS, CHANGED_LEAD_OUT), "the second disc's TOC differs")
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result")
         drive.read_sectors(0, PROVIDED_FRAME_ADDRESS, 2)
         got = b"".join(word.to_bytes(2, "big") for word in host.get(0, 0, 2, DATA))
         case.check(got == REPLACED + bytes(DATA), "not the second disc's sector and one it does not hold")
@@ -808,7 +829,7 @@ def check_tray(suite, dumps):
 
         # The SH-1 takes no report while its seek back from the check is still to go out, which a
         # single report of the opening would fall to.
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result before the change in one go")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result before the change in one go")
         bd.host_clear_flags(0xFFFF & ~DCHG)
         mark = bd.log_count()
         bd.drive_disc_tray(True)
@@ -877,7 +898,7 @@ def check_tray_requests(suite, dumps):
         drive.change(disc)
         drive.close_tray()
         case.check(get_toc(host) == toc(disc.tracks, LEAD_OUT), "the TOC of the disc put in differs")
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result")
 
         drive.open_tray()
         host.command([0x3000, 0, 0, 0], ESEL, "30 connect drive")
@@ -996,7 +1017,7 @@ def check_pregap(suite, dumps):
     try:
         host.boot()
         drive.insert(disc)
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result")
         mark = bd.log_count()
         crossed(0, into_audio, [AUDIO_START, 1, 2, 1], AUDIO_TRACK, 2, PREGAP_BEFORE, before, "into the audio track")
         case.check(any(e.text.startswith("36 42 12 34 56 78 90 12 30 00 52")
@@ -1221,7 +1242,7 @@ def check_state(suite, dumps):
         host.boot()
         drive = Drive(host)
         drive.insert(disc)
-        case.equal(drive.authenticate(CHECK_PARTITION) & 0xFF, 2, "E1's result")
+        case.equal(drive.authenticate(CHECK_PARTITION).result & 0xFF, 2, "E1's result")
         # The read as Drive.read_sectors starts it, run on until the drive has handed over the first
         # of its sectors.
         host.command([0x3000, 0, 0, 0], ESEL, "30 connect drive")
@@ -1322,6 +1343,179 @@ def check_cli(suite, dumps, out):
     case.check(status == 0 and "idle-after-host.py done" in text, f"scenario: {status}, {text.strip()[-300:]}")
 
 
+def disc_extension_forms(out):
+    """The bootstrap disc extension assembled, then written as ELF and plain code: each form's path."""
+    elf = extensions.assemble(BOOTSTRAP)
+    _, code, _ = extensions.elf_image(elf)
+    files = {"ELF": out / f"{BOOTSTRAP.stem}.elf", "plain code": out / f"{BOOTSTRAP.stem}.bin"}
+    files["ELF"].write_bytes(elf)
+    files["plain code"].write_bytes(code)
+    return {"source": BOOTSTRAP, **files}
+
+
+def check_disc_extension_disc(suite, dumps, forms):
+    """The three forms as disc extensions, and a disc that takes one."""
+    case = suite.case("a disc extension on a disc")
+    rom = dumps.rom("cdb105")
+    source, elf, plain = (extensions.from_disc_code(forms[form]) for form in ("source", "ELF", "plain code"))
+    area = [(extensions.DISC_LOAD, extensions.DISC_END)]
+    case.check(source.code == elf.code == plain.code and source.payload == elf.payload == plain.payload,
+               "the forms differ in code or payload")
+    case.equal(elf.code_ranges, source.code_ranges, "the ELF's ranges")
+    case.equal(plain.code_ranges, area, "plain code's ranges, the disc extension area")
+    case.check(len(source.code_ranges) == 2 and source.code_ranges[0][0] == extensions.DISC_LOAD
+               and source.code_ranges[1][0] == extensions.LOAD,
+               f"the source's ranges, the bootstrap's and the image's where it runs: {source.code_ranges}")
+    case.equal(extensions.payload.decode(source.payload), source.code, "the payload decoded")
+    refuses(case, lambda: extensions.from_disc_code(forms["ELF"].with_name("lifecycle-extension.elf")),
+            extensions.ExtensionError, "linked at 0x0907b000", "card code as a disc extension")
+
+    frame_address, length = cli.EXTENSION_FRAME_ADDRESS, len(source.payload)
+    disc = Disc(rom)
+    case.equal(disc.named_extension(), None, "the extension a disc's header names before it has one")
+    case.equal(disc.extension(source, frame_address), -(-length // DATA), "the sectors the payload takes")
+    fields = disc.sectors[FIRST][16 + EXTENSION_FIELDS:16 + EXTENSION_FIELDS + 8]
+    case.equal(fields, frame_address.to_bytes(4, "big") + length.to_bytes(4, "big"), "the header's two fields")
+    case.equal(disc.sectors[frame_address][16:16 + length], source.payload, "the payload's sector")
+    case.equal(disc.named_extension(), Named(frame_address, length, source.code_ranges), "what the header names")
+    other = Disc(rom)
+    other.extension(plain, frame_address)
+    case.equal(other.named_extension(), Named(frame_address, length, area), "what the header names, plain code")
+    # A payload whose check value does not match: the firmware reads it and keeps no code.
+    raw = bytearray(other.sectors[frame_address])
+    raw[16] ^= 1
+    other.sectors[frame_address] = bytes(raw)
+    case.equal(other.named_extension(), Named(frame_address, length, []), "a payload the loader does not keep")
+    refuses(case, lambda: Disc(rom, header=None).extension(plain, frame_address), ValueError, "no header",
+            "an extension for a disc without a header")
+
+
+def run_text(case, what, argv):
+    """A run of the command line that must end with status 0 and no violation. Returns its text."""
+    status, text, errors = cli_status(argv)
+    total = RUN_TOTAL.search(text)
+    case.check(status == 0 and total and total.group(2) == "0", f"{what}: {status}, {(text + errors).strip()[-300:]}")
+    return text
+
+
+def check_bootstrap(suite, dumps, forms):
+    """The bootstrap example on every revision. Returns each revision's instructions for the source's
+    run without a scenario, and the link transfers it missed."""
+    routes = {}
+    for name in ROMS:
+        if name not in dumps.roms:
+            continue
+        firmware, first = dumps.roms[name], None
+        for form, path in forms.items():
+            case = suite.case(f"{name} bootstrap disc extension as {form}")
+            text = run_text(case, "the run", ["--firmware", firmware, "--disc-extension", path])
+            said = EXTENSION_RESULT.search(text)
+            if not case.check(said, f"result line: {text.strip()[-300:]}"):
+                continue
+            case.equal(int(said.group(1), 16), BOOTSTRAP_REVISION, "the CD block revision 01 gives")
+            case.check(int(said.group(2)) > 0, "no link transfer missed over the extension")
+            case.check("93 card on" in text, "93 not sent for the card code the disc installed")
+            # The steps and the result, which the forms share: the lines after the checks' line.
+            steps_text = text[text.index("\nstep "):]
+            if first is None:
+                first = steps_text
+                routes[name] = int(RUN_TOTAL.search(text).group(1).replace(",", "")), int(said.group(2))
+            else:
+                case.check(steps_text == first, "steps differ from the source's")
+        case = suite.case(f"{name} bootstrap scenario")
+        text = run_text(case, "the scenario", ["--firmware", firmware, "--disc-extension", BOOTSTRAP,
+                                               EXAMPLES / "bootstrap.py"])
+        case.check("bootstrap.py done" in text, f"the scenario: {text.strip()[-300:]}")
+
+        case = suite.case(f"{name} bootstrap disc extension and a card")
+        text = run_text(case, "the run", ["--firmware", firmware, "--extension", LIFECYCLE, "--disc-extension",
+                                          BOOTSTRAP])
+        case.check(EXTENSION_RESULT.search(text) and "card code loaded and on, MPEG version 1" in text,
+                   f"result line: {text.strip()[-300:]}")
+        case.check(0 < text.find("drive check") < text.find("E0 load card"), "the check does not come before the load")
+        case = suite.case(f"{name} bootstrap scenario with a card")
+        text = run_text(case, "the scenario", ["--firmware", firmware, "--extension", LIFECYCLE, "--disc-extension",
+                                               BOOTSTRAP, EXAMPLES / "bootstrap-card.py"])
+        case.check("bootstrap-card.py done" in text, f"the scenario: {text.strip()[-300:]}")
+    return routes
+
+
+def check_disc_extension_strict(suite, dumps):
+    """A disc extension on CDB105 with the strict checks, by calls."""
+    image, profile = dumps.rom("cdb105"), PROFILES["cdb105"]
+    carried = extensions.from_disc_code(BOOTSTRAP)
+
+    def booted(**settings):
+        bd = board(image, flags=HARNESS_FLAGS)
+        strict.apply(bd, profile, None)
+        host = Host(bd, idle=profile.IDLE)
+        host.boot()
+        return bd, host, Drive(host, **settings)
+
+    def with_extension(extension=carried):
+        disc = Disc(image)
+        disc.extension(extension, cli.EXTENSION_FRAME_ADDRESS)
+        return disc
+
+    # The disc declares the loader header alone, so the entry after it is outside the declared code.
+    case = suite.case("cdb105 disc extension outside its declared code")
+    header = [(extensions.DISC_LOAD, extensions.DISC_LOAD + BOOTSTRAP_HEADER)]
+    bd, host, drive = booted()
+    try:
+        drive.insert(with_extension(carried._replace(code_ranges=header)))
+        check = drive.authenticate(CHECK_PARTITION)
+        case.check(False, f"the check ended with result {check.result & 0xFF}")
+    except (RunError, EmulatorError) as error:
+        entry = extensions.DISC_LOAD + BOOTSTRAP_HEADER
+        case.check(f"instruction outside the declared code at {entry:#010x}" in str(error), f"raised {error}")
+    bd.close()
+
+    # A strobe period the SH-1 does not keep up with: it misses transfers long before the extension.
+    case = suite.case("cdb105 link transfer missed before the extension")
+    bd, host, drive = booted(strobe_cycles=SHORT_STROBE)
+    try:
+        drive.insert(with_extension())
+        mark = bd.log_count()
+        check = drive.authenticate(CHECK_PARTITION)
+        case.check(False, f"the check ended with result {check.result & 0xFF}, {check.missed} missed")
+    except (RunError, EmulatorError) as error:
+        case.check("missed a transfer of a link frame" in str(error), f"raised {error}")
+        read = [e.cycle for e in bd.log(binding.LOG_DRIVE_SECTOR, mark) if e.address == cli.EXTENSION_FRAME_ADDRESS]
+        missed = [e.cycle for e in bd.log(binding.LOG_LINK_MISSED, mark)]
+        case.check(read and missed and missed[0] < read[-1], "no transfer missed before the extension's first sector")
+    bd.close()
+    # A cycle more and it keeps up until the firmware takes the extension.
+    bd, host, drive = booted(strobe_cycles=SHORT_STROBE + 1)
+    try:
+        drive.insert(with_extension())
+        check = drive.authenticate(CHECK_PARTITION)
+        case.check(check.result & 0xFF == 4 and check.missed > 0, f"a cycle more: {check}")
+    except (RunError, EmulatorError) as error:
+        case.check(False, f"a cycle more: failed: {error}")
+    bd.close()
+
+    case = suite.case("cdb105 disc extension through the tray")
+    bd, host, drive = booted()
+    try:
+        drive.insert(Disc(image))
+        declared = len(bd.code_ranges)
+        check = drive.authenticate(CHECK_PARTITION)
+        case.check(check.result & 0xFF == 4 and check.missed == 0 and drive.named is None,
+                   f"a disc that names no extension: {check}, {drive.named}")
+        case.equal(len(bd.code_ranges), declared, "code ranges declared for a disc that names no extension")
+        drive.open_tray()
+        drive.change(with_extension())
+        drive.close_tray()
+        case.check(set(carried.code_ranges) <= set(bd.code_ranges), "the extension's code not declared at the change")
+        check = drive.authenticate(CHECK_PARTITION)
+        case.check(check.result & 0xFF == 4 and check.missed > 0, f"the disc with the extension: {check}")
+        case.equal(host.hardware_info()["revision"], BOOTSTRAP_REVISION, "the CD block revision 01 gives")
+        case.equal(len(bd.log(binding.LOG_VIOLATION)), 0, "violations")
+    except (RunError, EmulatorError) as error:
+        case.check(False, f"failed: {error}")
+    bd.close()
+
+
 def run(context):
     suite = Suite("package")
     dumps, out = context.dumps, context.out
@@ -1333,12 +1527,24 @@ def run(context):
     else:
         suite.skip("cdb104 vcd without the idle skip: needs cdb104.bin and mpeg-card/vcd.bin")
     check_round_trips(suite, dumps)
-    lifecycle = module = {}
+    lifecycle = module = bootstrap = {}
     if context.binutils:
         lifecycle = check_extension(suite, dumps, out, LIFECYCLE, "lifecycle")
         module = check_extension(suite, dumps, out, MODULE, "module")
+        try:
+            forms = disc_extension_forms(out)
+        except extensions.ExtensionError as error:
+            suite.case("bootstrap disc extension").check(False, str(error))
+        else:
+            if has("cdb105"):
+                check_disc_extension_disc(suite, dumps, forms)
+                check_disc_extension_strict(suite, dumps)
+            else:
+                suite.skip("a disc extension on a disc and with the strict checks: need cdb105.bin")
+            bootstrap = check_bootstrap(suite, dumps, forms)
     else:
-        suite.skip("the lifecycle and module extensions: no sh-elf- or sh2eb-elf- binutils")
+        suite.skip("the lifecycle and module extensions and the bootstrap disc extension: no sh-elf- or sh2eb-elf- "
+                   "binutils")
     if has("cdb105", "vcd"):
         check_cli(suite, dumps, out)
     else:
@@ -1382,5 +1588,11 @@ def run(context):
             instructions, taken = results.get(name, (None, None))
             pins.total(f"{route}-{name}", instructions)
             pins.total(f"{route}Overflows-{name}", taken)
+        # The bootstrap disc extension's run without a scenario, and the link transfers the SH-1
+        # misses while the firmware decodes the extension and runs its entry.
+        if context.binutils:
+            instructions, missed = bootstrap.get(name, (None, None))
+            pins.total(f"bootstrapRoute-{name}", instructions)
+            pins.total(f"bootstrapMissed-{name}", missed)
     pins.close()
     return [suite]

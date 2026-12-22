@@ -2,7 +2,7 @@
  "cases": {
  },
  "totals": {
-  "cases": 68,
+  "cases": 96,
   "codeBytes-cdb104": 40498,
   "codeBytes-cdb105": 40498,
   "codeBytes-cdb106": 40516,
@@ -14,6 +14,8 @@
   "lifecycleRouteOverflows-cdb104": 19,
   "moduleRoute-cdb104": 10037530,
   "moduleRouteOverflows-cdb104": 19,
+  "bootstrapRoute-cdb104": 4417981,
+  "bootstrapMissed-cdb104": 11,
   "boot-cdb105": 3601460,
   "vcdRoute-cdb105": 11048599,
   "vcdRouteOverflows-cdb105": 21,
@@ -21,6 +23,8 @@
   "lifecycleRouteOverflows-cdb105": 19,
   "moduleRoute-cdb105": 10037530,
   "moduleRouteOverflows-cdb105": 19,
+  "bootstrapRoute-cdb105": 4417981,
+  "bootstrapMissed-cdb105": 11,
   "boot-cdb106": 3601467,
   "vcdRoute-cdb106": 11048606,
   "vcdRouteOverflows-cdb106": 21,
@@ -28,12 +32,16 @@
   "lifecycleRouteOverflows-cdb106": 19,
   "moduleRoute-cdb106": 10037537,
   "moduleRouteOverflows-cdb106": 19,
+  "bootstrapRoute-cdb106": 4417988,
+  "bootstrapMissed-cdb106": 11,
   "boot-ygr022": 3601467,
   "vcdRoute-ygr022": 11048606,
   "vcdRouteOverflows-ygr022": 21,
   "lifecycleRoute-ygr022": 9962297,
   "lifecycleRouteOverflows-ygr022": 19,
   "moduleRoute-ygr022": 10037537,
-  "moduleRouteOverflows-ygr022": 19
+  "moduleRouteOverflows-ygr022": 19,
+  "bootstrapRoute-ygr022": 4417988,
+  "bootstrapMissed-ygr022": 11
  }
 }

@@ -1,7 +1,8 @@
 # Examples
 
-Proofs of concept in SH-1 assembly for a card extension of one's own, written for CDB105 (SHA-1
-`eb8393058f324e922c11b43709b64fc6ca94ab86`), and the scenarios that run them on the emulator.
+Proofs of concept in SH-1 assembly for a card extension of one's own and a disc extension that
+installs one, written for CDB105 (SHA-1 `eb8393058f324e922c11b43709b64fc6ca94ab86`), and the
+scenarios that run them on the emulator.
 
 | File | What it shows |
 | --- | --- |
@@ -11,6 +12,7 @@ Proofs of concept in SH-1 assembly for a card extension of one's own, written fo
 | [`module-extension.s`](module-extension.s) | The disc decompress extension with its decoder taken out and a loader in its place. The host puts a module's package into a partition with `64`, or reads it from a disc, and an `AB` load checks its header, sizes, imports and CRC, then installs it in a fixed slot after the extension, `0x0907c000..0x0907ffff`. The load gives a handle, and `AB` with the handle submits the module's jobs, which task 9 runs a call per pass. The module calls the extension's services to find, take and file sectors. A package that fails leaves the installed module callable. `AD` answers protocol version 4. Linked by [`module-extension.ld`](module-extension.ld) |
 | [`decompress-module.s`](decompress-module.s) | The disc decompress extension's decoder as a module of `module-extension.s`. Linked into the slot by [`decompress-module.ld`](decompress-module.ld) |
 | [`transform-module.s`](transform-module.s) | A second module: a fixed-point matrix transform of vertices, one sector per pass, using `muls.w`. Loading it replaces the decompress module without reloading the extension. Linked into the slot by [`transform-module.ld`](transform-module.ld) |
+| [`bootstrap-disc-extension.s`](bootstrap-disc-extension.s) | A disc extension, not card code: the firmware decodes it from a disc it has accepted and calls its entry. With no card in the slot the entry installs the lifecycle extension, which it carries, in the expansion area and sets the card bit, as a [disc bootstrap][docs-bootstrap] does, so `93` turns the extension on with the slot empty. With a card in the slot it installs nothing, and the card's load through `E0` subcode 1 calls its callback, which counts the calls. Linked by [`bootstrap-disc-extension.ld`](bootstrap-disc-extension.ld), which links the lifecycle extension where it runs and stores it after the bootstrap's code |
 
 | Scenario | What it runs |
 | --- | --- |
@@ -19,6 +21,8 @@ Proofs of concept in SH-1 assembly for a card extension of one's own, written fo
 | [`decompress.py`](decompress.py) | A job of the decompress extension on that stream, the output in `decompress-output.bin` |
 | [`disc-decompress.py`](disc-decompress.py) | The stream on a disc in the library's disc drive: disc authentication, then a job of the disc decompress extension on the sectors it reads |
 | [`module.py`](module.py) | Both modules uploaded to the module extension in turn, a job of each |
+| [`bootstrap.py`](bootstrap.py) | The bootstrap disc extension on a board with no card: the disc accepted, the lifecycle extension installed and turned on, a job, a CD-block reset and a second check that installs it again |
+| [`bootstrap-card.py`](bootstrap-card.py) | The bootstrap disc extension on a board whose card carries the lifecycle extension: the disc checked first, then the card loaded, which calls the disc extension's callback, and turned on, and a job |
 
 ## Running one
 
@@ -30,6 +34,8 @@ From the repository's top folder, with the dump in `dumps/` and binutils for the
 python -m cdblock --firmware dumps/cdb105.bin --extension examples/lifecycle-extension.s examples/lifecycle.py
 python examples/prs.py original.bin
 python -m cdblock --firmware dumps/cdb105.bin --extension examples/decompress-extension.s examples/decompress.py
+python -m cdblock --firmware dumps/cdb105.bin --disc-extension examples/bootstrap-disc-extension.s examples/bootstrap.py
+python -m cdblock --firmware dumps/cdb105.bin --extension examples/lifecycle-extension.s --disc-extension examples/bootstrap-disc-extension.s examples/bootstrap-card.py
 ```
 
 The harness assembles the extension, encodes it into a card ROM and boots the firmware with the
@@ -37,13 +43,19 @@ card. A scenario then runs with `host`, the `cdblock.host.Host` that booted it, 
 `extension`, `profile` and `drive` defined ([the Python harness](../README.md#the-python-harness)).
 Each scenario's header says what it checks and the files it reads and writes.
 
+`--disc-extension` assembles a disc extension, encodes it and puts it on a blank disc whose header
+names it, which goes into the drive after the boot
+([disc extensions](../README.md#disc-extensions)). The firmware takes the extension when the
+scenario checks the disc.
+
 ## Status
 
 These examples have run only in emulation. Each extension runs on this emulator through its
 scenario on CDB105, the two modules through `module.py`, and each extension's card ROM loads and
 turns on with CDB104, CDB106 and YGR022 too. `module-extension.s` and its two modules have also run
 from SH-2 code in an emulated Saturn, with the same images on CDB104, CDB105, CDB106 and YGR022.
-None has run on a console.
+The bootstrap disc extension runs through both of its scenarios on those four. None has run on a
+console.
 
 The [CD-block SH-1 demo][demo] takes these further in an emulated Saturn: a card firmware with a
 library of modules in the card ROM, three modules, an SH-2 client and discs that run them. Its
@@ -86,6 +98,7 @@ Both decompress extensions decode PRS as fuzziqer's compressor writes it, and `p
 too. Their header comments give the format.
 
 [demo]: https://github.com/LysergicWarp/Sega-Saturn-CDblock-SH1-Demo
+[docs-bootstrap]: https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Documentation/blob/main/docs/sh1-execution/mechanisms.md#disc-bootstrap
 [docs-activation]: https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Documentation/blob/main/docs/cdblock/extensions.md#card-activation
 [docs-card-checks]: https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Documentation/blob/main/docs/cdblock/extensions.md#card-checks
 [docs-encoding]: https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Documentation/blob/main/docs/cdblock/decoder.md#encoding

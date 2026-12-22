@@ -47,7 +47,7 @@ drive = Drive(host)
 disc = Disc(board.peek(0, 0x10000))
 disc.write(STREAM_FRAME_ADDRESS, stream)
 drive.insert(disc)
-result = drive.authenticate(CHECK)
+result = drive.authenticate(CHECK).result
 if result & 0xFF != ACCEPTED:
     raise RunError(f"E1 answered result {result & 0xFF}: the disc was not accepted")
 

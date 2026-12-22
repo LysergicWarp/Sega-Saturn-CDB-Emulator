@@ -33,6 +33,10 @@ class Board:
             raise EmulatorError(self.lib.cdblock_last_error(None).decode())
         self._no_providers()
         self._audio = self._audio_callback = None
+        # Whether a card is in the slot, and the code ranges declared, which the library does not
+        # give back.
+        self.card = card_rom is not None
+        self.code_ranges = []
 
     def clone(self):
         """A new board in this one's state: CPU, memory, devices, drive, checks, stops, watches,
@@ -43,6 +47,7 @@ class Board:
             raise EmulatorError(self.lib.cdblock_last_error(None).decode())
         copy = Board.__new__(Board)
         copy.lib, copy.handle = self.lib, handle
+        copy.card, copy.code_ranges = self.card, list(self.code_ranges)
         copy._no_providers()
         copy._audio = copy._audio_callback = None
         if self._audio is not None:
@@ -197,12 +202,14 @@ class Board:
 
     def add_code_range(self, start, end):
         self._ok(self.lib.cdblock_add_code_range(self.handle, start, end))
+        self.code_ranges.append((start, end))
 
     def add_write_area(self, start, end):
         self._ok(self.lib.cdblock_add_write_area(self.handle, start, end))
 
     def clear_checks(self):
         self.lib.cdblock_clear_checks(self.handle)
+        self.code_ranges = []
 
     def add_watch(self, start, end):
         """CPU accesses overlapping [start, end) go to the log as LOG_READ and LOG_WRITE."""
