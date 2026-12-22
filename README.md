@@ -1145,7 +1145,8 @@ python -m cdblock --firmware dumps/cdb105.bin --card dumps/mpeg-card/vcd.bin
   Hardware Info) for the MPEG version. A scenario is a Python file run with the booted board
   ([examples](examples/README.md)). It finds `host`, the `cdblock.host.Host` that booted it,
   `board`, `extension`, the card code given or None, `profile`, the revision's profile module or
-  None, and `drive`, the `cdblock.disc.Drive` with `--disc`'s disc in it or None, already defined.
+  None, and `drive`, the `cdblock.disc.Drive` with the disc of `--disc` or `--disc-extension` in it
+  or None, already defined.
 - `--disc SHEET` puts the disc of a cue sheet in the drive after the boot ([disc images](#disc-images)).
   Without a scenario the run then makes disc authentication, `E0` subcode 0 into partition 5, and
   prints the result `E1` gives with what it says. The check comes before the card's steps: the
@@ -1153,6 +1154,12 @@ python -m cdblock --firmware dumps/cdb105.bin --card dumps/mpeg-card/vcd.bin
   ([lifecycle](https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Documentation/blob/main/docs/sh1-execution/lifecycle.md)).
   The run exits with 0 whatever that result, with 1 when a step fails, and with 2 before the boot
   for a sheet the harness refuses or a dump of no known revision.
+- `--disc-extension CODE` puts disc extension code, in `--extension`'s three forms and linked at
+  `0x09075800`, on a blank disc the firmware accepts, whose header names it
+  ([disc extensions](#disc-extensions)). It does not combine with `--disc`, whose image carries its
+  own. Without a scenario, a run whose disc names an extension also prints the CD block revision
+  `01` gives after the check and the link transfers the SH-1 missed. When `01` then reports a card
+  on a board without one, the run sends `93` as it does for a card.
 - `--extension` takes card code as `.s`, assembled with the binutils `CDBLOCK_BINUTILS` names, the
   first of `sh-elf-` and `sh2eb-elf-` on PATH or the Dockerfile's in `build/binutils/`, as `.elf`
   or as `.bin`, and encodes it into a card ROM. `--card` takes a card ROM already encoded.
@@ -1235,6 +1242,55 @@ drive.insert(Image("game.cue", rom))
   - a sheet without a track, by the sheet's name alone
 - A second session, other image formats, subcode files and the lead-in's own Q are not read.
 
+### Disc extensions
+
+A disc's Saturn header can name a disc extension: code the firmware reads from a disc it has
+accepted, decodes into the disc extension area and calls
+([disc extension loader](https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Documentation/blob/main/docs/cdblock/extensions.md#disc-extension-loader)).
+The harness builds one from source, puts it on a disc and runs it with the strict checks:
+
+```python
+from cdblock import extension
+from cdblock.disc import Disc, Drive
+
+disc = Disc(rom)
+disc.extension(extension.from_disc_code("examples/bootstrap-disc-extension.s"), 165)
+drive = Drive(host)
+drive.insert(disc)
+check = drive.authenticate(5)
+print(check.result & 0xFF, check.missed)
+```
+
+- `extension.from_disc_code(path)` takes the code as `.s`, `.elf` or `.bin`, linked at
+  `0x09075800`, and encodes it with `payload.py`. An ELF file gives the ranges of its executable
+  sections, and plain code the whole disc extension area, `0x09075800..0x09077bff`.
+- `Disc.extension(extension, frame_address)` writes the payload in mode 1 sectors from
+  `frame_address` on and sets the header's two fields, the frame address and the encoded length.
+  An `Image` takes none: its header names its own.
+- `Disc.named_extension()` gives what the header names, as the firmware finds it: the frame
+  address, the encoded length and the code's ranges, none for a payload the loader does not keep.
+  `Drive.named` has it for the disc in the drive.
+- As a disc goes in, through `insert` or `change`, a board with code ranges declared gets the
+  extension's too. With no card on the board the expansion area, `0x0907b000..0x0907ffff`, is
+  declared with them, where a disc extension's bootstrap installs card code
+  ([disc bootstrap](https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Documentation/blob/main/docs/sh1-execution/mechanisms.md#disc-bootstrap)).
+  Code an entry puts anywhere else is the scenario's to declare, as `examples/module.py` declares
+  a module's.
+- The firmware decodes the extension and calls its entry with interrupts masked, so the SH-1
+  leaves the drive's strobes unanswered meanwhile. `Drive.authenticate` returns `result`, the word
+  `E1` gives, and `missed`, the link transfers missed from the extension's first sector on. Those
+  do not fail the step. A transfer missed before that sector does, as any does on a disc that
+  names no extension.
+- Unconfirmed: what a real drive does with a strobe left unanswered, and what the firmware takes
+  from the link after them. The disc drive drops the byte and goes on with the link frame.
+- With a card on the board the disc is checked first and the card loaded after it. The expansion
+  loader then calls the disc extension's callback before the card's entry, when the disc
+  extension's byte `+0x45` is above the card code's `+1`
+  ([expansion extension loader](https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Documentation/blob/main/docs/cdblock/extensions.md#expansion-extension-loader)).
+- [`examples/bootstrap-disc-extension.s`](examples/README.md) is a disc extension that installs a
+  card extension with no card in the slot, with a scenario for a board without a card and one for
+  a board with one.
+
 [`payload.py`](scripts/payload/payload.py) encodes and decodes extension payloads and card ROMs.
 `show` gives what the expansion loader makes of a card ROM, and with a CD-block dump the entry
 table as the known cards' entry point leaves it. `scan` reads the Saturn header of disc images as
@@ -1262,15 +1318,19 @@ has that name, as on Windows.
   audio sink, the tray opened, closed on
   another disc and closed on none, a disc changed in one go, a board booted without a disc or with
   its tray open, the host's requests in those states, reads that run into the pregap of a track
-  of the other kind, plays and a seek to an index of an audio track, and a state saved during a
-  read and loaded into a new board.
+  of the other kind, plays and a seek to an index of an audio track, a state saved during a
+  read and loaded into a new board, and a [disc extension](#disc-extensions): the bootstrap
+  example as source, ELF and plain code through `--disc-extension` on each revision, its two
+  scenarios, an instruction outside the code its disc declares, a link transfer missed before the
+  extension and a disc with an extension put in through the tray.
 - `authentication`: disc authentication on the disc drive at the edges of the drive timings the
   firmware accepts, and on discs that fail it.
 - `image`: [disc images](#disc-images) the test builds: their tracks, sectors and Q against the
   sheet, each sheet refused, and on CDB105 the TOC and disc authentication, sectors read through
   `10`, an ISO 9660 volume's root and files through `70` to `74`, audio plays, a read into a
-  pregap, sectors written over an image, a tray closed on another image, a saved state's size and
-  `--disc` on the command line.
+  pregap, sectors written over an image, a tray closed on another image, a saved state's size, an
+  image whose header names a disc extension and `--disc` on the command line, there also with an
+  image that carries the bootstrap example as its extension.
 
 Thirteen more run one area of the firmware's code each, with the events given by the test one at
 a time. A run is allowed its area's code, and the memory and the device registers that code writes,

@@ -112,7 +112,7 @@ def check(base, profile, disc, settings, read=False):
         drive = Drive(host, **settings)
         drive.insert(disc)
         mark, start = bd.log_count(), bd.cycles
-        answer = drive.authenticate(PARTITION)
+        answer = drive.authenticate(PARTITION).result
         record["cycles"] = bd.cycles - start
         record["e1"] = answer
         record["result"] = answer & 0xFF

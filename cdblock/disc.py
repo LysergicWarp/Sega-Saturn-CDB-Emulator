@@ -39,13 +39,20 @@ as it reaches them, so the image adds nothing to the board or to a saved state. 
 sheet holds no subcode and no lead-out: the Q follows the sheet, R to W are zeros and the lead-out
 starts where the last file ends. A pregap before track 1 never plays as audio, as no frame before
 the first track does, unconfirmed.
+
+A disc's header can name a disc extension, which Disc.extension puts on a disc built by calls and
+an image carries in its own header. As the disc goes in, the drive declares the extension's code on
+a board that has code ranges declared, and authenticate counts the link transfers the SH-1 misses
+while the firmware decodes the extension and runs its entry with interrupts masked.
 """
 import bisect
 import hashlib
 import pathlib
 import re
+from collections import namedtuple
 
 from . import _scripts, binding
+from .extension import DISC_END, DISC_LOAD, EXPANSION_END, LOAD, payload
 from .host import EFLS, ESEL, PEND, REJECT, RunError
 
 # make.py imports ring.py by its top-level name.
@@ -61,8 +68,18 @@ AUDIO_TRACK = 0x01      # and of an audio track
 DATA_BIT = 0x40
 PREGAP = 150            # two seconds, a pregap's usual length
 # The disc's Saturn header: the identifier, a third-party maker ID without a company code and a
-# product number. Every other field is 00, so the header names no extension.
+# product number. Every other field is 00, so the header names no extension until Disc.extension
+# sets its two fields: the extension's frame address, then its encoded length.
 IDENTIFIER, MAKER, PRODUCT = b"SEGA SEGASATURN ", b"SEGA TP".ljust(16), b"T-0".ljust(10)
+EXTENSION_FIELDS = payload.EXTENSION_FIELDS
+# The sectors disc authentication reads for the header, from the first frame address on.
+HEADER_SECTORS = payload.HEADER_SECTORS
+# The extension a disc's header names: its first frame address, its encoded length and the ranges
+# of its code once loaded, none for code the loader does not keep.
+Named = namedtuple("Named", "frame_address length code_ranges")
+# What Drive.authenticate gives: E1's result word, and the link transfers missed while the
+# firmware took the disc's extension.
+Check = namedtuple("Check", "result missed")
 # The ring's grid: a check reads logo row zone + pass, for zones 0..12 and passes 0..2, in one of
 # 70 columns. The special cases of zones 0 and 12, 42 frames for a low column in zone 0 and columns
 # modulo 39 or 19 in zone 12, still land on its columns.
@@ -211,6 +228,8 @@ class Disc:
         # frame address}.
         self.pregaps = {}
         self.indexes = {}
+        # The extension Disc.extension put on the disc.
+        self._extension = None
         if header is not None:
             self.sectors[header] = sector(header, data=IDENTIFIER + MAKER + PRODUCT)
         for row in range(RING_ROWS):
@@ -231,6 +250,72 @@ class Disc:
             self.sectors[frame_address + k] = sector(frame_address + k, mode, submode,
                                                      data[k * DATA:(k + 1) * DATA])
         return count
+
+    def extension(self, extension, frame_address):
+        """Puts a disc extension on the disc, as cdblock.extension.from_disc_code gives one: its
+        payload in mode 1 sectors from frame_address on, and that frame address and the payload's
+        length in the header's two fields. Returns the sectors written. A disc without a header of
+        its own, as an Image is, raises ValueError: an image's header names its own."""
+        if self.header is None:
+            raise ValueError("the disc has no header of its own to name an extension in")
+        count = self.write(frame_address, extension.payload)
+        raw = bytearray(self.sectors[self.header])
+        start = (16 if raw[15] == 1 else 24) + EXTENSION_FIELDS
+        raw[start:start + 8] = frame_address.to_bytes(4, "big") + len(extension.payload).to_bytes(4, "big")
+        self.sectors[self.header] = bytes(raw)
+        self._extension = extension
+        return count
+
+    def _raw(self, frame_address):
+        """The raw sector at frame_address, None where the disc holds none."""
+        return self.sectors.get(frame_address)
+
+    def _data(self, frame_address):
+        """The mode byte and the 2048 data bytes the firmware takes from the sector at
+        frame_address, None where the disc holds none."""
+        raw = self._raw(frame_address)
+        if raw is None:
+            return None
+        start = 16 if raw[15] == 1 else 24
+        return raw[15], raw[start:start + DATA]
+
+    def named_extension(self):
+        """The extension the disc's Saturn header names, a Named, or None: the header as disc
+        authentication finds it, in the mode 1 sectors from the first frame address on, with both
+        of its extension fields set. The code's ranges are those of the extension Disc.extension
+        put there, and the whole disc extension area for any other code the loader keeps: a payload
+        whose check value matches, with a nonzero byte at +0x44."""
+        for k in range(HEADER_SECTORS):
+            found = self._data(FIRST + k)
+            if found is None:
+                continue
+            if found[0] != 1:
+                return None
+            if found[1].startswith(IDENTIFIER):
+                break
+        else:
+            return None
+        header = found[1]
+        frame_address = int.from_bytes(header[EXTENSION_FIELDS:EXTENSION_FIELDS + 4], "big")
+        length = int.from_bytes(header[EXTENSION_FIELDS + 4:EXTENSION_FIELDS + 8], "big")
+        if not frame_address or not length:
+            return None
+        collected = bytearray()
+        for k in range(-(-length // DATA)):
+            found = self._data(frame_address + k) if frame_address + k <= LAST else None
+            if found is None:
+                return Named(frame_address, length, [])
+            collected += found[1]
+        try:
+            code, check, trailer = payload.decode_with_check(bytes(collected[:length]))
+        except payload.PayloadError:
+            return Named(frame_address, length, [])
+        if check != trailer or len(code) < 0x45 or not code[0x44]:
+            return Named(frame_address, length, [])
+        written = self._extension
+        if written is not None and code == payload.pad(written.code):
+            return Named(frame_address, length, list(written.code_ranges))
+        return Named(frame_address, length, [(DISC_LOAD, DISC_END)])
 
     def write_audio(self, frame_address, samples):
         """Audio in sectors from frame_address on, 2352 bytes each as the drive plays them: stereo
@@ -604,6 +689,15 @@ class Image(Disc):
         and where no file holds one."""
         if frame_address in self._written:
             return None
+        return self._held(frame_address)
+
+    def _raw(self, frame_address):
+        """The sector written at frame_address, or else the one the image's files hold there."""
+        raw = self.sectors.get(frame_address)
+        return self._held(frame_address) if raw is None else raw
+
+    def _held(self, frame_address):
+        """The sector the image's files hold at frame_address, None where no file holds one."""
         k = bisect.bisect_right(self._firsts, frame_address) - 1
         if k < 0:
             return None
@@ -649,6 +743,8 @@ class Drive:
         self.host, self.board = host, host.board
         self.settings = settings
         self.disc = None
+        # The extension the disc's header named as the disc went in, a Named, or None.
+        self.named = None
 
     def _ready(self, what, disc=True):
         if self.host.idle is None:
@@ -657,13 +753,16 @@ class Drive:
         if disc and self.disc is None:
             raise RunError(f"{what}: no disc in the drive")
 
-    def _step(self, name, mark, start, tray=False):
+    def _step(self, name, mark, start, tray=False, missed=None):
         """The step from log index mark, which fails on a link transfer the SH-1 missed or a
         command the drive did not obey: the firmware would retry either, hiding a link fault. A
         step of the tray passes the commands an open tray or a missing disc refused: the SH-1 sends
-        what it was at until it has read the drive's report."""
+        what it was at until it has read the drive's report. missed is the count of missed
+        transfers that fail the step, every one in the log from mark on unless given."""
         board = self.board
-        if board.log(binding.LOG_LINK_MISSED, mark):
+        if missed is None:
+            missed = len(board.log(binding.LOG_LINK_MISSED, mark))
+        if missed:
             raise RunError(f"{name}: the SH-1 missed a transfer of a link frame")
         refused = [e.text for e in board.log(binding.LOG_DRIVE_COMMAND, mark) if e.text.endswith("not obeyed")]
         if tray:
@@ -680,13 +779,29 @@ class Drive:
         if isinstance(self.disc, Image):
             self.board.drive_disc_sector_provider(None)
             self.board.drive_disc_subcode_provider(None)
-        self.disc = None
+        self.disc = self.named = None
+
+    def _declare(self, named):
+        """On a board with code ranges declared, declares the code of the extension a disc names:
+        its ranges, and with no card on the board the expansion area, where a disc extension's
+        bootstrap installs card code. Code its entry puts anywhere else is the caller's to
+        declare."""
+        board = self.board
+        if named is None or not named.code_ranges or not board.code_ranges:
+            return
+        ranges = named.code_ranges if board.card else named.code_ranges + [(LOAD, EXPANSION_END)]
+        for start, end in ranges:
+            if (start, end) not in board.code_ranges:
+                board.add_code_range(start, end)
 
     def _load(self, disc):
         """The drive takes the disc's tracks, sectors, sector states, subcode and seek answers, and
-        an image's providers in place of any the board had."""
+        an image's providers in place of any the board had. The code of an extension the disc's
+        header names is declared, as _declare has it."""
         board = self.board
         self._unload()
+        self.named = disc.named_extension()
+        self._declare(self.named)
         board.drive_disc_tracks(disc.tracks, disc.lead_out)
         for frame_address, raw in disc.sectors.items():
             board.drive_disc_sector(frame_address, raw)
@@ -752,10 +867,30 @@ class Drive:
             return self._status(NO_DISC, "tray closed", mark, start, True)
         return self._status(PAUSE, "drive startup", mark, start, True)
 
+    def _missed(self, mark):
+        """The link transfers missed from log index mark on, as two counts: those before the drive
+        last read the first sector of the extension the disc names, and those from then on. With no
+        such read every one is before."""
+        board = self.board
+        missed = board.log(binding.LOG_LINK_MISSED, mark)
+        first = self.named.frame_address if self.named else None
+        reads = [entry.cycle for entry in board.log(binding.LOG_DRIVE_SECTOR, mark) if entry.address == first]
+        if not reads:
+            return len(missed), 0
+        before = sum(entry.cycle < reads[-1] for entry in missed)
+        return before, len(missed) - before
+
     def authenticate(self, partition):
         """E0 subcode 0, the check reading into partition, then E1. The drive reads the header,
         makes the four seeks and reads the three passes, and the step ends when the SH-1 sets EFLS.
-        Returns E1's result word, 4 in its low byte for an accepted disc."""
+        Returns a Check: result is E1's result word, 4 in its low byte for an accepted disc, and
+        missed the link transfers the SH-1 missed from the first sector of the disc's extension on.
+
+        The firmware decodes an accepted disc's extension and calls its entry with interrupts
+        masked, so the drive's strobes go unanswered meanwhile. Those do not fail the step. A
+        transfer missed before the extension's first sector does, as any does on a disc that names
+        no extension, where missed is 0. What a real drive does with a strobe left unanswered is
+        unconfirmed: this one drops the byte and goes on with the link frame."""
         self._ready("E0 check disc")
         host, board = self.host, self.board
         board.host_clear_flags(0xFFFF & ~EFLS)
@@ -764,8 +899,9 @@ class Drive:
             raise RunError("E0 check disc: rejected")
         mark, start = board.log_count(), board.instructions
         host.wait_for(EFLS, "drive check")
-        self._step("drive check", mark, start)
-        return host.command([0xE100, 0, 0, 0], name="E1 check result")[1]
+        before, missed = self._missed(mark)
+        self._step("drive check", mark, start, missed=before)
+        return Check(host.command([0xE100, 0, 0, 0], name="E1 check result")[1], missed)
 
     def read_sectors(self, filter_number, frame_address, count):
         """30 connects the drive to filter_number and 10 plays count frames from frame_address. The

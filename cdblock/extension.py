@@ -1,5 +1,7 @@
-"""Card code for a run: assembled from .s with the reader's binutils, read from .elf or .bin, or
-decoded from a card ROM already encoded. payload.py builds the card ROM for the others.
+"""Extension code for a run. Card code: assembled from .s with the reader's binutils, read from
+.elf or .bin, or decoded from a card ROM already encoded. payload.py builds the card ROM for the
+others. Disc extension code: from .s, .elf or .bin the same way, encoded by payload.py into the
+payload a disc holds.
 """
 import os
 import pathlib
@@ -21,6 +23,15 @@ CARD_ROM = payload.CARD_ROM
 # name: what it came from. code: the plain code the loader will decode. card: the card ROM.
 # code_ranges: where its instructions lie once loaded, as (start, end).
 Extension = namedtuple("Extension", "name code card code_ranges")
+
+# The disc extension loader decodes a disc's extension here, into the disc extension area, which
+# ends before DISC_END. A bootstrap in a disc extension installs card code in the expansion area,
+# from LOAD to EXPANSION_END.
+DISC_LOAD, DISC_END = 0x09075800, 0x09077C00
+EXPANSION_END = 0x09080000
+
+# name, code and code_ranges as an Extension's. payload: the encoded bytes a disc holds.
+DiscExtension = namedtuple("DiscExtension", "name code payload code_ranges")
 
 # The assembler the Dockerfile builds for this platform, beside its linker.
 BINUTILS = pathlib.Path(__file__).resolve().parents[1] / "build" / "binutils"
@@ -75,14 +86,16 @@ def binutils_prefix():
 
 
 def assemble(source, prefix=None):
-    """Assembles source for big-endian SH-1 and links it with the .ld beside it. Returns the ELF."""
+    """Assembles source for big-endian SH-1 and links it with the .ld beside it. Returns the ELF.
+    A file the source includes is looked for in the source's folder."""
     script = source.with_suffix(".ld")
     if not script.exists():
         raise ExtensionError(f"{script.name} not found beside {source.name}: the linker script that places the code")
     prefix = prefix or binutils_prefix()
     with tempfile.TemporaryDirectory() as work:
         obj, elf = pathlib.Path(work) / "code.o", pathlib.Path(work) / "code.elf"
-        for command in ([f"{prefix}as", "--big", "--isa=sh", "-o", str(obj), str(source)],
+        include = str(source.parent)
+        for command in ([f"{prefix}as", "--big", "--isa=sh", "-I", include, "-o", str(obj), str(source)],
                         [f"{prefix}ld", "--no-relax", "-T", str(script), "-o", str(elf), str(obj)]):
             try:
                 result = subprocess.run(command, capture_output=True, text=True)
@@ -93,9 +106,9 @@ def assemble(source, prefix=None):
         return elf.read_bytes()
 
 
-def from_code(path, prefix=None):
-    """An extension from .s, .elf or .bin, its card ROM built by payload.py."""
-    path = pathlib.Path(path)
+def _code(path, load, runs, prefix):
+    """The plain code of .s, .elf or .bin and the ranges of its executable sections, None for a
+    .bin. An ELF file linked anywhere but load is refused: runs says what runs the code there."""
     suffix = path.suffix.lower()
     if suffix in (".s", ".elf"):
         elf = assemble(path, prefix) if suffix == ".s" else path.read_bytes()
@@ -103,18 +116,36 @@ def from_code(path, prefix=None):
             base, code, ranges = elf_image(elf)
         except (IndexError, struct.error):
             raise ExtensionError(f"{path.name}: the ELF file ends inside its headers") from None
-        if base != LOAD:
-            raise ExtensionError(f"{path.name} is linked at {base:#010x}, the expansion loader runs card code at {LOAD:#010x}")
-    elif suffix == ".bin":
-        code = path.read_bytes()
-        ranges = [(LOAD, LOAD + len(code))]
-    else:
-        raise ExtensionError(f"{path.name}: an extension is .s, .elf or .bin")
+        if base != load:
+            raise ExtensionError(f"{path.name} is linked at {base:#010x}, {runs} at {load:#010x}")
+        return code, ranges
+    if suffix == ".bin":
+        return path.read_bytes(), None
+    raise ExtensionError(f"{path.name}: an extension is .s, .elf or .bin")
+
+
+def from_code(path, prefix=None):
+    """An extension from .s, .elf or .bin, its card ROM built by payload.py."""
+    path = pathlib.Path(path)
+    code, ranges = _code(path, LOAD, "the expansion loader runs card code", prefix)
     try:
         card = payload.card_rom(code)
     except payload.PayloadError as error:
         raise ExtensionError(f"{path.name}: {error}") from None
-    return Extension(path.name, code, card, ranges)
+    return Extension(path.name, code, card, ranges or [(LOAD, LOAD + len(code))])
+
+
+def from_disc_code(path, prefix=None):
+    """A disc extension from .s, .elf or .bin, linked at DISC_LOAD, its payload encoded by
+    payload.py. The ranges of plain code are the whole disc extension area. The disc extension
+    loader checks no length, and neither does this."""
+    path = pathlib.Path(path)
+    code, ranges = _code(path, DISC_LOAD, "the disc extension loader runs a disc's code", prefix)
+    try:
+        encoded = payload.encode(code)
+    except payload.PayloadError as error:
+        raise ExtensionError(f"{path.name}: {error}") from None
+    return DiscExtension(path.name, code, encoded, ranges or [(DISC_LOAD, DISC_END)])
 
 
 def from_card(path):
