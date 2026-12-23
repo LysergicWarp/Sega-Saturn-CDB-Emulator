@@ -27,8 +27,9 @@ CHANNEL1 = (0x05FFFF50, 0x05FFFF60)  # SAR1..CHCR1, which the firmware rewrites 
 WORD_INSTRUCTIONS = 4
 # A wait that the clock takes past a minute of a 20 MHz clock has hung.
 WAIT_CYCLES = 1_200_000_000
-# The interrupt controller's longest decision on a request, in cycles. An event no further off than
-# this may be that decision, which the idle loop runs through as any code does.
+# The longest wait for a decision on a request at the idle loop, in cycles: 3 of the interrupt
+# controller for an IRQ and 1 of the decode stage. An event no further off than this may be that
+# decision, which the idle loop runs through as any code does.
 DECISION_CYCLES = 4
 
 # The host's interrupt flags, Sega's HIRQREQ bits.

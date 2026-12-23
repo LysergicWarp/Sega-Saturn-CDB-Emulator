@@ -93,7 +93,7 @@ BOOTSTRAP = EXAMPLES / "bootstrap-disc-extension.s"
 BOOTSTRAP_HEADER, BOOTSTRAP_REVISION = 0x48, 0xB0
 # The drive's strobe period at which the SH-1 misses a link transfer during disc authentication,
 # one cycle under the shortest it keeps up with.
-SHORT_STROBE = 3_556
+SHORT_STROBE = 3_547
 # What a run without a scenario says of a disc whose header names an extension, and its last line.
 EXTENSION_RESULT = re.compile(r"disc authentication result 4 \(accepted\), CD block revision ([0-9a-f]{2}), "
                               r"(\d+) link transfers missed over the disc's extension")
@@ -110,8 +110,8 @@ HARNESS_FLAGS = binding.DEVICE_TIMING | binding.CLOCK
 # 524,288 cycles. Its handler takes 15 instructions.
 OVI4 = 98
 # Host command 00 to its CMOK: the instructions it is given, and the range the cycles of each fall
-# in on average. Its IRQ6, vector 70, reaches the handler after the interrupt controller's four
-# cycles, up to two more of the idle loop's branch, and the entry's nine.
+# in on average. Its IRQ6, vector 70, reaches the handler after the interrupt controller's three
+# cycles and the decode stage's one, up to two more of the idle loop's branch, and the entry's nine.
 COMMAND_INSTRUCTIONS, COMMAND_RATE = 10_000, (1.5, 1.8)
 IRQ6, COMMAND_ENTRY = 70, (13, 15)
 # The sector provider's disc has no header, so E0, reading into CHECK_PARTITION, refuses it with
@@ -1575,7 +1575,7 @@ def run(context):
     # Instructions from reset to the signature. CDB106 and YGR022 take seven more. Then the default
     # run's instructions, seven more in the two again, with the overflows the clock adds over the
     # card load, 15 instructions each. The skip at the idle loop moves none of them (CDB104's run
-    # without it): the idle loop runs through the interrupt controller's decision on a request, 10
+    # without it): the idle loop runs through the interrupt controller's decision on a request, 11
     # instructions of it in each route.
     for name in ROMS:
         if name not in dumps.roms:

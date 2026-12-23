@@ -100,7 +100,7 @@ class Board final : public Sh1Port, public DrivePort
     }
     // Cycles until the next timer event, timed SCI0 transfer end or SCI1 event whose interrupt is
     // enabled, the serial line's next byte while SCR1 enables RXI and ERI, the drive's next action,
-    // or the interrupt controller's decision on a request above SR's mask.
+    // or the end of the wait of a request above SR's mask.
     uint64_t next_event() const;
     Sh1::State &cpu_state()
     {
@@ -190,12 +190,17 @@ class Board final : public Sh1Port, public DrivePort
         return logbook_;
     }
     // An entry carries the clock's cycle as it is made: inside an instruction the cycle the
-    // instruction has reached, past its fetch and the data access that made the entry.
+    // instruction has reached, past the slot it executes in and the data access that made the entry,
+    // or where that access starts when it is one of memory beside the next instruction.
     void log(LogKind kind, uint32_t address, uint32_t value, std::string text = {}, unsigned size = 0)
     {
         logbook_.add(
             {kind, current_pc, address, value, size, executed, options.clock ? sh7034_.cycles() : 0, std::move(text)});
     }
+
+    // For the pipeline: the states of a fetch's bus cycle, 0 for one without. The pipeline passes
+    // its slots through advance() and cycles().
+    unsigned fetch_states(uint32_t address, bool destination);
 
     // For the devices, grouped by the device that asks. All of them log through log(), and the
     // Sh7034 and the serial line read the clock through clocked() and cycles().
@@ -227,6 +232,12 @@ class Board final : public Sh1Port, public DrivePort
     void request_interrupt_check()
     {
         cpu.request_check();
+    }
+    // The cycles since the instruction at the boundary began to decode, where the CPU takes the
+    // interrupt controller's decision.
+    uint64_t decoding() const
+    {
+        return pipeline_.decoding();
     }
     uint32_t dma_read(uint32_t address, unsigned size)
     {
@@ -315,7 +326,7 @@ class Board final : public Sh1Port, public DrivePort
         log(LogKind::InterruptMask, before, after);
     }
     void exception_entered(unsigned vector) override;
-    void entry_started(bool illegal, uint32_t pc, bool woke) override;
+    void entry_started(bool illegal, uint32_t next, bool woke) override;
     void entry_completed() override;
     unsigned address_error(uint32_t pc) override;
     bool fetch_break(uint32_t pc) override
@@ -382,15 +393,10 @@ class Board final : public Sh1Port, public DrivePort
     Sh1 cpu;
     // With the clock, what an instruction's cycles depend on beyond the instruction itself.
     Pipeline pipeline_;
-    // With the clock, an instruction is executing and its time passes: its fetch as it starts,
-    // each of its data accesses before the access acts, and the rest once it has executed.
-    // in_slot says it runs in a delay slot. An entry no instruction makes passes its time the same
-    // way. entering says it is an interrupt's or an address error's, which takes a fetch from the
-    // code it leaves, its three accesses and five states more. An illegal instruction's takes what
-    // TRAPA does at its address.
-    bool timing = false, in_slot = false, entering = false;
-    // The address of what is being timed: the instruction, or the illegal one of an entry.
-    uint32_t timed_pc = 0;
+    // With the clock, an instruction or an exception's entry is executing and its time passes, slot
+    // by slot: its first as it starts, those up to each of its data accesses before the access acts,
+    // and the rest once it has executed.
+    bool timing = false;
     // Where in the log the entry of the interrupt being entered is, for its handler's address.
     size_t accepted_entry = 0;
     Sh7034 sh7034_;
@@ -429,11 +435,10 @@ class Board final : public Sh1Port, public DrivePort
     void address_fault(Master master, const std::string &text);
     uint32_t load_decoded(uint32_t address, unsigned size, Master master);
     void store_decoded(uint32_t address, unsigned size, uint32_t value, Master master);
-    // The executing instruction's data access passes its states on the clock, as does an access of
-    // an entry.
+    // The clock passes to where a data access of the executing instruction acts, or one of an entry.
     void pass_access(uint32_t address, unsigned size, bool write);
-    // An instruction's time starts to pass, with its fetch from pc.
-    void start_timing(uint32_t pc, uint16_t opcode, bool slot);
+    // The code at address, without side effects. False where none can be fetched from.
+    bool code_at(uint32_t address, uint16_t &opcode) const;
     // The two bytes past the buffer, or the buffer's first two with the probe mirror.
     uint8_t *probe_at(uint32_t offset)
     {

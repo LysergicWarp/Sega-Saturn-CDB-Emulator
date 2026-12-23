@@ -724,7 +724,7 @@ unsigned Sh7034::interrupt_request(unsigned &vector, unsigned mask, uint64_t &de
             return;
         if (timed && (requesting >> index & 1))
         {
-            const uint64_t ready = requested_at[index] + (irq ? irq_decision : module_decision);
+            const uint64_t ready = requested_at[index] + (irq ? irq_decision : module_decision) + board->decoding();
             if (ready > clock)
             {
                 if (level > mask && (!deciding || ready < deciding))
@@ -773,7 +773,7 @@ bool Sh7034::break_on(uint32_t address, bool by_dma, bool fetch, bool write, uns
     // A break on a fetch is generated before the fetched instruction executes (section 6.3.3), so
     // the controller has decided by that instruction's boundary. The user break is the first source.
     if (fetch)
-        requested_at[0] = clock - std::min(clock, module_decision);
+        requested_at[0] = clock - std::min(clock, module_decision + board->decoding());
     return true;
 }
 
