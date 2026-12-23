@@ -107,8 +107,8 @@ covers in full.
 
 ## How it fits together
 
-`Board` is the library. The C API in `src/api.cpp` is a thin layer over it, and each part below
-belongs to one board and reaches the others through it.
+`Board` is the library. The C API in `src/api/`, a file for each group of its functions, is a thin
+layer over it, and each part below belongs to one board and reaches the others through it.
 
 | Part | Holds | Reaches the board through |
 | --- | --- | --- |
@@ -1047,7 +1047,7 @@ see what happened, and so do the state functions.
 
 | Folder | Holds |
 | --- | --- |
-| `include/`, `src/` | The library: the C API in `cdblock.h`, its implementation by hardware in `cpu/`, `sh7034/`, `board/` and `drive/`, and the saved state's bytes in `state.h` |
+| `include/`, `src/` | The library: the C API in `cdblock.h`, its functions in `api/`, the hardware in `cpu/`, `sh7034/`, `board/` and `drive/`, and the saved state's bytes in `state.h` |
 | `tests/emulator/` | The library's tests, hand-encoded SH-1 programs that need no ROM (`make test`) |
 | `cdblock/` | The [Python harness](#the-python-harness): the library's binding and the harness on it, with a profile for each known revision |
 | `examples/` | Card extensions in SH-1 assembly and the scenarios that run them ([examples](examples/README.md)) |
