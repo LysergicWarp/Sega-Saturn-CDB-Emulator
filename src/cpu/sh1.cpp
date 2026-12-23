@@ -195,10 +195,10 @@ Sh1::Boundary Sh1::before_instruction(uint32_t pc)
     {
         // General illegal pushes the instruction's address, slot illegal the branch target
         // (sections 4.5.3 and 4.5.4). The instruction does not execute.
-        const uint32_t pushed = slot ? state.delay : pc;
+        const uint32_t pushed = slot ? state.delay : pc, next = slot ? state.delay : pc + 2;
         state.delay = 0;
         holding = false;
-        enter_exception(slot ? 6 : 4, pushed, false, &pc);
+        enter_exception(slot ? 6 : 4, pushed, false, &next);
         return Boundary::Redirect;
     }
     port->executing(pc, fetched_opcode, slot);
@@ -257,10 +257,10 @@ bool Sh1::accept_interrupt()
     return true;
 }
 
-void Sh1::enter_exception(unsigned vector, uint32_t pushed_pc, bool woke, const uint32_t *illegal_at)
+void Sh1::enter_exception(unsigned vector, uint32_t pushed_pc, bool woke, const uint32_t *after_illegal)
 {
     port->exception_entered(vector);
-    port->entry_started(illegal_at != nullptr, illegal_at ? *illegal_at : pushed_pc, woke);
+    port->entry_started(after_illegal != nullptr, after_illegal ? *after_illegal : pushed_pc, woke);
     state.r[15] -= 4;
     port->write32(state.r[15], state.sr);
     state.r[15] -= 4;

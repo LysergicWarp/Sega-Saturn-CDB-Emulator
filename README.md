@@ -32,8 +32,8 @@ ROM dump the caller supplies.
   card extensions, and [firmware tests](#firmware-tests) of the four known firmware revisions and
   eight MPEG cards run on dumps you supply.
 
-It is not cycle accurate. With the clock an instruction takes the cycles of its kind and of the
-memory it uses, but DRAM refresh, DMA transfers and exception entry take none, and the disc
+It is not cycle accurate. With the clock an instruction and an exception's entry take the cycles of
+their kind and of the memory they use, but DRAM refresh and DMA transfers take none, and the disc
 drive's timing is a guess. MPEG decoding is not modeled, and the library loads no disc image: its
 caller serves the disc ([what it does not model](#what-it-does-not-model)).
 
@@ -114,7 +114,7 @@ belongs to one board and reaches the others through it.
 | --- | --- | --- |
 | `Board`, `src/board/board.h` | ROM, RAM, buffer DRAM, the address decode, coverage and the parts below | |
 | `Sh1`, `src/cpu/` | CPU state, the instruction loop, exception and interrupt entry | `Sh1Port`: memory accesses and hooks at each instruction |
-| `Pipeline`, `src/cpu/pipeline.h` | Each instruction's execution states, and what its cycles depend on from the instructions before it | Called by the board |
+| `Pipeline`, `src/cpu/pipeline.h` | Each instruction's pipeline slots, and what its cycles depend on from the instructions before it | Called by the board |
 | `Sh7034`, `src/sh7034/` | The on-chip modules and the clock's cycle count | A board pointer, for the DMAC's bus cycles, the link and checks |
 | `Interface`, `Card`, `Link`, `SerialLine`, `src/board/` | The interface chip, the MPEG card, the running link frame, the far end of SCI1's line | A board pointer |
 | `Drive`, `src/drive/` | The drive, silent, fed by the caller or the disc drive | Turns the caller gives, or `DrivePort` for a drive that keeps its own time |
@@ -131,11 +131,12 @@ One instruction, from the loop in `Sh1::run`:
    undefined code or a branch in a delay slot is taken here too. Each of these enters its handler,
    and the loop starts again there.
 3. `Board::executing` checks the PC against the declared code, counts the instruction, marks its
-   coverage, writes the trace and passes the cycles of its fetch.
+   coverage, writes the trace and passes the cycles of the slot it executes in.
 4. PC moves on, to the branch destination in a delay slot, and `execute_one` dispatches to the
-   handler. Its accesses reach `Board::load` and `Board::store`, which pass the access's cycles
-   and decode the address to a device.
-5. `Board::completed` passes the cycles the instruction has left.
+   handler. Its accesses reach `Board::load` and `Board::store`, which pass the cycles up to where
+   the access acts and decode the address to a device.
+5. `Board::completed` passes the cycles the instruction has left. The last states of a data access
+   can fall beside the next instruction, whose cycles then cover them.
 6. A device that changed an interrupt source asked for a check with `Sh1::request_check`. Outside a
    delay slot `Sh1::accept_interrupt` runs now, or one instruction later after LDC, STC, LDS or STS.
    With the clock a request the interrupt controller is still deciding on asks for the check again,
@@ -146,10 +147,11 @@ Time passes in one place, `Board::advance`:
 
 - Without the clock no cycles pass. Instructions are counted, and the card's ticks follow that
   count.
-- With the clock an instruction's cycles pass in pieces: its fetch as it starts, each data access
-  before the access acts, and the rest once its handler has run. So a register the instruction
-  reads shows the clock of that bus cycle. `Pipeline` says how many cycles each piece takes, with
-  the bus cycles' states from the `Sh7034`. `cdblock_clock_advance` advances what the caller gives.
+- With the clock an instruction's cycles pass in pieces: the slot it executes in as it starts, the
+  cycles up to each data access before the access acts, and the rest once its handler has run. So a
+  register the instruction reads shows the clock of that bus cycle. `Pipeline` passes the slots,
+  with the bus cycles' states from the `Sh7034`. `cdblock_clock_advance` advances what the caller
+  gives.
 - Most advances only add to the cycle count, in `Sh7034::advance`. The ITU channels count when the
   clock reaches the first count that does more than add one to a TCNT, a compare match or an
   overflow. They also count before anything that changes a TCNT or what a channel counts by: a
@@ -319,21 +321,10 @@ a separate unit on the serial link. Three implementations come with the library:
 - DRAM refresh and the bus cycles of DMA transfers, which take no cycles
   ([the clock](#the-clock)). Without the clock, counters change only when the CPU or the caller
   writes them.
-- The pipeline stage by stage. Each instruction is charged its own fetch and data accesses, where
-  on the chip a data access shares its slot with the fetch of the third instruction after it
-  (Programming Manual 7.4.1).
-  - Code in the buffer DRAM and the card ROM, where every fetch is a bus cycle, takes the chip's
-    states over a run of instructions.
-  - Code in the on-chip ROM and RAM does not, instruction by instruction. A load at a longword
-    address takes two states and one at a word address one, where the chip takes one and two
-    (Programming Manual 7.4.3). The sums agree where data accesses fall on both kinds of address
-    alike.
-  - LDC.L into SR followed by an instruction that uses T takes no wait.
-  - SLEEP executes once more as its wake-up's handler returns. That pass takes no cycles.
-  - A data access ahead of RTE or a delayed branch takes that instruction's slot without a fetch
-    with it on the chip, and its own states here. On a console a loop in the on-chip RAM lost 35
-    cycles to an interrupt whose handler in the buffer DRAM ends in a load and RTE, and 33 to a
-    TRAPA with the same handler. The rules give 36 and 34.
+- Instructions fetched ahead. The clock counts a fetch in its pipeline slot, two instructions
+  early, but the code is read as the instruction starts. So a store to one of the next two
+  instructions changes what executes, where the chip has fetched them already.
+- SLEEP executes once more as its wake-up's handler returns. That pass takes no cycles.
 - A delayed branch to address 0. Its slot runs and execution falls through.
 - Without device timing or the clock nothing happens unless the caller raises it.
 - ITU external clocks, phase counting, synchronous operation and complementary or
@@ -414,7 +405,7 @@ The [CD-block SH-1 demo](https://github.com/LysergicWarp/Sega-Saturn-CDblock-SH1
 - An event raised at a stop is accepted before the next instruction, unless the stop follows an
   LDC, STC, LDS or STS or sits in a delay slot, where no interrupt is accepted. Then the
   instruction at the stop runs first. With the clock the interrupt controller decides first, and
-  the instructions of those 3 or 4 cycles run ([the clock](#the-clock)).
+  the instructions of its few cycles run ([the clock](#the-clock)).
 - `cdblock_run_cycles` takes its budget in cycles of the clock, for a host that gives the board
   its share of time. It ends at the first instruction boundary where the budget has passed.
 - Device events: the host interface (`cdblock_host_*`), the decoder input (`cdblock_decoder_*`),
@@ -437,11 +428,12 @@ The [CD-block SH-1 demo](https://github.com/LysergicWarp/Sega-Saturn-CDblock-SH1
   - `CDBLOCK_LOG_INTERRUPT_MASK`: SR's interrupt mask as it changes, with the level before and
     after, so the entries bound every stretch with interrupts held off at a level, whether or not
     a request fell inside it.
-- An entry an instruction makes carries the cycle the instruction has reached: past its fetch, and
-  past the data access that made the entry. An interrupt's entry and the mask entry that follows
-  it carry the cycle of the boundary that accepted the interrupt, before the entry's own states.
-  What those states log, a watched push or a request that rises in them, follows the two, so the
-  log's cycles do not step back.
+- An entry an instruction makes carries the cycle the instruction has reached: past the slot it
+  executes in, and past the data access that made the entry. A watched access to the ROM, the RAM or
+  the buffer beside the next instruction carries the cycle the access starts at. An interrupt's
+  entry and the mask entry that follows it carry the cycle of the boundary that accepted the
+  interrupt, before the entry's own states. What those states log, a watched push or a request that
+  rises in them, follows the two, so the log's cycles do not step back.
 - A request is what the interrupt controller sees: a module's flag with its enable bit set, or an
   IRQ line as ICR senses it. A flag set while its enable is clear is logged as the enable is set,
   and a flag set again before it was cleared logs nothing. A source at priority level 0 is logged
@@ -510,9 +502,12 @@ passes while the CPU waits.
 
 An instruction's cycles follow its kind and the memory it uses:
 
-- An instruction takes its execution states (Hardware Manual Tables 2.12 to 2.17) as pipeline
-  slots. A slot with a bus cycle takes that cycle's states, a slot with a fetch and a data access
-  takes both, and a slot with neither takes one (Programming Manual 7.2.3 and 7.4.1).
+- Its cycles run from its execution to the next instruction's, in pipeline slots (Programming Manual
+  7.2 and 7.3). An instruction executes in the slot that fetches the second instruction after it.
+  Its data access falls in the next slot, beside the next instruction's execution and the fetch of
+  the third (Programming Manual Figure 7.6).
+- A slot takes the states of its longest stage, one at least. A data access and a fetch with a bus
+  cycle split their slot, which takes the states of both (Programming Manual 7.2.3 and 7.4.1).
 - A bus cycle takes the states the bus state controller's registers give as last written (Hardware
   Manual 8.2), so code that rewrites them is followed, and before the firmware's setup the reset
   values apply. A longword on a 16-bit bus is two cycles.
@@ -530,42 +525,55 @@ An instruction's cycles follow its kind and the memory it uses:
   with the firmware's settings. With RAS down it stays open across accesses to other areas. With
   RAS up any other access closes it, and without burst operation every access is a full one.
 - Code in the DRAM or the card ROM fetches each instruction. From the on-chip ROM and RAM a fetch
-  at a longword address brings the next instruction with it, whose own fetch then takes no bus
-  cycle (Programming Manual 7.4.2).
-- A BT or BF that branches and TRAPA fetch the two instructions after them first (Hardware Manual
-  6.5.2).
-- An instruction that uses the register the one before it loaded waits a state for it, unless the
-  load's slot already took a fetch's bus cycle as well (Programming Manual 7.5).
+  at a longword address brings the next instruction with it, whose own fetch then has no bus cycle
+  and splits no slot (Programming Manual 7.4.2 and 7.4.3).
+- So in on-chip memory a load of on-chip data takes one state at a longword address and two at a
+  word address. On a console code in the on-chip RAM with four loads took 12 cycles with the loads at
+  longword addresses, as long as register arithmetic alone, and 16 with them at word addresses. The
+  rules give the same.
+- A branch executes before its destination is fetched. BT, BF and TRAPA have fetched the two
+  instructions after them by then (Hardware Manual 6.5.2), and a delayed branch and RTE their delay
+  slot's.
+- An instruction that uses the register the one before it loaded executes after the load's data
+  access. That costs a state where no fetch's bus cycle splits the slot already (Programming Manual
+  7.5). A BT after an LDC.L into SR does not wait, as on a console.
 - MULS, MULU and MAC.W keep the multiplier for three states, and an instruction that reaches it
   sooner waits: another multiply, MAC.W, CLRMAC, or an LDS or STS of MACH or MACL (Programming
   Manual 7.7.2).
 - On a console, code in the buffer DRAM took 2.09 cycles for register arithmetic, 6.24 for a BT
   that branches, 3.12 for MULS.W back to back, 10.2 for a word and 12.2 for a longword loaded from
   another row. The rules give 2, 6, 3, 10 and 12.
-- From host command `00` to its CMOK flag the CDB105 firmware takes about 1.72 cycles an
+- From host command `00` to its CMOK flag the CDB105 firmware takes about 1.73 cycles an
   instruction, and IRQ6's handler starts 15 cycles after the command.
 
 An interrupt waits for the interrupt controller, and its entry takes its cycles:
 
 - The controller takes 2 states to decide on an on-chip module's request, NMI and the user break,
-  and 3 on an IRQ (Hardware Manual Table 5.5). The CPU takes the decision as the last state of an
-  instruction starts. So a request is accepted at the first instruction boundary 3 cycles or more
-  after it, 4 for an IRQ, outside a delay slot and not after LDC, STC, LDS or STS.
+  and 3 on an IRQ (Hardware Manual Table 5.5). The CPU takes the decision as an instruction starts to
+  decode, in the slot before it executes, and accepts the interrupt in that instruction's place
+  (Programming Manual Figure 7.95), outside a delay slot and not after LDC, STC, LDS or STS.
+- So the boundary that accepts a request comes after it by the controller's states and that slot's,
+  one state where the code and its data are in on-chip memory: 3 cycles or more, 4 for an IRQ. In
+  the DRAM the slot takes its fetch's states.
 - A request that ends before that boundary enters no handler.
 - The end of an entry is a boundary as well: a higher request decided by then is accepted before
   the handler's first instruction.
-- The entry takes 5 states, a fetch from the code it leaves, its two pushes and its read of the
-  vector: 9 cycles with the code, the stack and the vector table in on-chip memory, one more than
-  TRAPA (Programming Manual Figures 7.93 and 7.95). Each access takes the states of its memory and
-  moves the DRAM's open row. An address error's entry takes the same.
-- An illegal instruction's entry takes what TRAPA takes at its address.
+- The entry takes 9 slots: its two pushes, its read of the vector, the fetches of the handler's
+  first two instructions, and four with no bus cycle. That is 9 cycles with the stack, the vector
+  table and the handler in on-chip memory, one more than TRAPA (Programming Manual Figures 7.93 and
+  7.95). Each access and fetch takes the states of its memory and moves the DRAM's open row. An
+  address error's entry takes the same.
+- An illegal instruction's entry takes TRAPA's slots (Programming Manual Figure 7.97).
 - An entry that ends SLEEP takes 3 states more. In SLEEP a run passes the controller's decision on
   the request by itself.
 - On a console ITU0's compare match A, under a loop in the on-chip RAM with the stack and the
   vector there, reached a handler in the buffer DRAM in 18 to 20 cycles by the handler's read of
   TCNT0, and in 21 out of SLEEP. Under a loop in the DRAM both took one cycle more, and the wait
   reached the whole of the loop's BF, 6 cycles when it branches: 19 to 24. A vector in the DRAM's
-  open row added 3 cycles and one in another row 9. The rules give each of these.
+  open row added 3 cycles and one in another row 9.
+- The loop in the on-chip RAM lost 35 cycles to that interrupt, whose handler ends in a load and
+  RTE, and 33 to a TRAPA with the same handler. The loop in the DRAM lost 37 and 35. The rules give
+  each of these and of the figures above.
 
 What takes no cycles, and what is unconfirmed:
 
@@ -575,9 +583,10 @@ What takes no cycles, and what is unconfirmed:
 - Unconfirmed: the multiplier's states but for MULS.W back to back, the access times of the MPEG
   card's registers and ROM, the precharge in RAS up mode and without burst operation, and the two
   bus cycles of a longword in the on-chip registers' 16-bit half and of a word in their 8-bit half.
-- Unconfirmed of an interrupt: the wait of an IRQ and of a user break on data, the entry's fetch,
-  which is this model's reading of the cycle code in the DRAM adds, the 3 states out of SLEEP for
-  an address error, and a request accepted at the end of another's entry.
+- Unconfirmed of an interrupt: the wait of an IRQ and of a user break on data, a fetch from the code
+  SLEEP leaves as it wakes, which is this model's reading of the cycle code in the DRAM adds there,
+  the 3 states out of SLEEP for an address error, and a request accepted at the end of another's
+  entry.
 
 `cdblock_run_cycles` runs with a budget in cycles. `cdblock_run`, `cdblock_run_from_stop` and
 `cdblock_step` keep theirs in instructions.
@@ -915,9 +924,9 @@ The landing:
 
 The other reports follow what the firmware accepts. The timing defaults count the SH-1's 20 MHz
 clock. `idle_frame_cycles` and `search_cycles` are a JVC ENR-013A's (above). The others are
-guesses: 4000 cycles between strobes, above the 3536 that a byte's 3200 and the SH-1's answer 189
-instructions (336 cycles) after the strobe need, 1/15 s to seek, 15 frames a period while scanning, and a read
-landing 4 frames early. A real drive's other timing and answers are not confirmed. The log holds each command but 00, Null, and each report, sector and audio
+guesses: 4000 cycles between strobes, above the 3548 that a byte's 3200 and the SH-1's answer 348
+cycles after the strobe need, 1/15 s to seek, 15 frames a period while scanning, and a read landing
+4 frames early. A real drive's other timing and answers are not confirmed. The log holds each command but 00, Null, and each report, sector and audio
 sector. A link frame
 the SH-1 did not answer in full carries no command, and the link logs the strobes it missed.
 

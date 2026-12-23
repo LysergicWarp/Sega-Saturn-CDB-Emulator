@@ -93,7 +93,7 @@ BOOTSTRAP = EXAMPLES / "bootstrap-disc-extension.s"
 BOOTSTRAP_HEADER, BOOTSTRAP_REVISION = 0x48, 0xB0
 # The drive's strobe period at which the SH-1 misses a link transfer during disc authentication,
 # one cycle under the shortest it keeps up with.
-SHORT_STROBE = 3_556
+SHORT_STROBE = 3_547
 # What a run without a scenario says of a disc whose header names an extension, and its last line.
 EXTENSION_RESULT = re.compile(r"disc authentication result 4 \(accepted\), CD block revision ([0-9a-f]{2}), "
                               r"(\d+) link transfers missed over the disc's extension")
@@ -1575,7 +1575,7 @@ def run(context):
     # Instructions from reset to the signature. CDB106 and YGR022 take seven more. Then the default
     # run's instructions, seven more in the two again, with the overflows the clock adds over the
     # card load, 15 instructions each. The skip at the idle loop moves none of them (CDB104's run
-    # without it): the idle loop runs through the interrupt controller's decision on a request, 10
+    # without it): the idle loop runs through the interrupt controller's decision on a request, 11
     # instructions of it in each route.
     for name in ROMS:
         if name not in dumps.roms:

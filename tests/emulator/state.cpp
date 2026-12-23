@@ -1546,13 +1546,20 @@ void values()
         const size_t modules = read_at - 66 - 982, requesting = modules + 982 - size_t(30) * 8 - 4;
         refuses(b, state, requesting + 3, 0x40, "interrupt requests");
         refuses(b, state, requesting + 4, 1, "time of an interrupt request");
-        // Before the modules the pipeline's 13: the fetched pair's address, which is the second
-        // half of a longword, the multiplier's cycle and the register just loaded, at most 17.
-        const size_t pipeline = modules - 13;
-        refuses(b, state, pipeline, 1, "fetched pair");
-        refuses(b, state, pipeline + 12, 18, "loaded register");
-        // The multiplier is busy for at most three cycles past the clock.
-        refuses(b, state, pipeline + 5, 1, "multiplier time");
+        // Before the modules the pipeline's 21: the multiplier's cycle, the last data access's
+        // states passed and left, at most 12 together, the decode stage's, 1 to 12, and the
+        // register just loaded, at most 17.
+        const size_t pipeline = modules - 21;
+        refuses(b, state, pipeline + 8, 13, "data access");
+        refuses(b, state, pipeline + 12, 13, "data access");
+        auto both = state;
+        both[pipeline + 8] = 6;
+        refuses(b, both, pipeline + 12, 7, "data access");
+        refuses(b, state, pipeline + 16, 0, "decode stage");
+        refuses(b, state, pipeline + 16, 13, "decode stage");
+        refuses(b, state, pipeline + 20, 18, "loaded register");
+        // The multiplier is busy for at most three cycles past that access, here past the clock.
+        refuses(b, state, pipeline, 4, "multiplier time");
         // The CPU's last three are the SLEEP state, the hold after an LDC and the check that waits.
         const size_t sleep = pipeline - 3;
         refuses(b, state, sleep, 3, "SLEEP state");

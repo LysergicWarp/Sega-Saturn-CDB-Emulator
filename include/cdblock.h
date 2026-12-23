@@ -56,15 +56,17 @@ typedef struct cdblock_board cdblock_board;
 
 /* The clock counts cycles of the system clock: those each instruction takes, those the entry of an
  * exception or an interrupt takes, and what cdblock_clock_advance adds. The ITU counts on it.
- * - An instruction takes its execution states, with the states of its fetch and of its data
- *   accesses as the bus state controller's registers set them for the memory each goes to.
- * - An interrupt is accepted at the first instruction boundary 3 cycles or more after its request,
- *   4 for an IRQ. Its entry takes 5 states, a fetch from the code it leaves, its two pushes and
- *   its read of the vector, and 3 states more when it ends SLEEP.
+ * - An instruction takes its pipeline slots, with the states of the fetches and of the data
+ *   accesses in them as the bus state controller's registers set them for the memory each goes to.
+ * - An interrupt is accepted at the first instruction boundary that comes the interrupt
+ *   controller's 2 states, 3 for an IRQ, and the decode stage of the instruction it replaces after
+ *   its request: 3 cycles or more, 4 for an IRQ. Its entry takes nine slots, its two pushes, its
+ *   read of the vector and the handler's first two fetches among them, and 3 states more when it
+ *   ends SLEEP.
  * - Not counted: DRAM refresh and the bus cycles of DMA transfers.
  * - Unconfirmed: the states the multiplier takes, measured on a console only for MULS.W back to
  *   back, the access time of the MPEG card's registers and ROM, the wait of an IRQ and of a user
- *   break on data, and the entry's fetch.
+ *   break on data, and the fetch as SLEEP wakes.
  * README.md, The clock, has the behaviour. */
 
 typedef struct cdblock_options
@@ -146,8 +148,9 @@ typedef struct cdblock_log_entry
     uint32_t size;        /* bytes, for watched accesses */
     uint64_t instruction; /* instructions executed since reset */
     /* The clock's cycle as the entry was made, 0 without CDBLOCK_CLOCK.
-     * - An entry an instruction makes carries the cycle the instruction has reached: past its fetch,
-     *   and past the data access that made the entry. The instruction's other states follow it.
+     * - An entry an instruction makes carries the cycle the instruction has reached: past the slot
+     *   it executes in, and past the data access that made the entry. A watched access to the ROM,
+     *   the RAM or the buffer beside the next instruction carries the cycle the access starts at.
      * - An interrupt's and an exception's entry carry the cycle their entry starts at, before its
      *   own states. For an interrupt that is the boundary that accepted it, before the states of a
      *   wake-up from SLEEP, and its CDBLOCK_LOG_INTERRUPT_MASK carries the same cycle.

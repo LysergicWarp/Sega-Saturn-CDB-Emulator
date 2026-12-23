@@ -148,18 +148,17 @@ unsigned bus_states(Sh7034 &bsc, const Target &t, uint32_t address, unsigned siz
     }
 }
 
-// The entry of an interrupt or an address error takes five states, a fetch from the code it leaves
-// and its three accesses: nine with the code, the stack and the vector table in on-chip memory,
-// one more than TRAPA there (Hardware Manual Table 5.5, Programming Manual Figures 7.93 and 7.95).
-// On a console a loop in the on-chip RAM lost two cycles more to an interrupt than to a TRAPA with
-// the same handler, and a compare match reached its handler one cycle later under code in the
-// buffer DRAM. The fetch is this model's reading of that cycle, unconfirmed.
-constexpr uint64_t entry_states = 5;
+// Whether an access is to the ROMs, the RAM or the buffer, not to a device's registers.
+bool memory(const Target &t)
+{
+    return wide_fetch(t) || t.device == Target::Buffer || t.device == Target::Probe || t.device == Target::CardRom;
+}
+
 // An entry that ends SLEEP takes three states more. On a console a compare match reached its
 // handler three cycles later out of SLEEP than at the soonest from running code. Unconfirmed for
 // an address error.
 constexpr uint64_t wake_states = 3;
-// An illegal instruction's entry takes TRAPA's time at its address (Figures 7.93 and 7.96).
+// An illegal instruction's entry has TRAPA's slots (Programming Manual Figures 7.93 and 7.97).
 constexpr uint16_t trapa = 0xc300;
 
 // What a read from the card's absent bus gives: all ones, as a bus floating high would,
@@ -347,7 +346,7 @@ void Board::exchange(StateIo &io)
     // A write stop's hit and an instruction's timing that a failed run left are dropped, and the
     // next device event is found again.
     run_.reset();
-    timing = entering = false;
+    timing = false;
     drive_due = drive_.drive->due();
     // The drive's next action lies ahead of the clock, on every board that has not failed.
     io.require(failed || !drive_due || drive_due > sh7034_.cycles(), "time of the drive's next action");
@@ -384,7 +383,7 @@ void Board::reset()
     executed = 0;
     next_card_tick = Card::period;
     pipeline_.reset();
-    timing = entering = false;
+    timing = false;
     run_.reset();
     // Memory keeps its contents. Only the CPU's registers and the modules reset.
     cpu.reset();
@@ -436,11 +435,30 @@ void Board::store(uint32_t address, unsigned size, uint32_t value, Master master
         run_.wrote(address, size);
 }
 
+// The states an access takes before it acts. The others pass with its slot.
+// - Memory acts as the access starts where that is beside the next instruction, and at its end where
+//   the instruction goes on after it. With a user break set it acts at its end, where the break
+//   requests its interrupt.
+// - A device's register acts at the access's end, but a read of an on-chip module's register in the
+//   first of its bus cycle's states. On a console a handler that read TCNT0 at once gave the time
+//   of an entry whose request the controller decided on in Table 5.5's two states.
 void Board::pass_access(uint32_t address, unsigned size, bool write)
 {
-    if (!entering)
-        pipeline_.access();
-    advance(bus_states(sh7034_, decode(address, size), address, size, write));
+    pipeline_.before_access(*this);
+    const Target t = decode(address, size);
+    const uint32_t states = pipeline_.access(cycles(), bus_states(sh7034_, t, address, size, write));
+    if (t.device == Target::Modules && !write)
+        pipeline_.reach(*this, states - (Sh7034::module_states - 1));
+    else if (!memory(t) || !pipeline_.trails() || sh7034_.break_armed())
+        pipeline_.reach(*this, states);
+}
+
+unsigned Board::fetch_states(uint32_t address, bool destination)
+{
+    const Target t = decode(address, 2);
+    if (wide_fetch(t) && (address & 2) && !destination)
+        return 0;
+    return bus_states(sh7034_, t, address, 2, false);
 }
 
 // A misaligned CPU access goes ahead at the address with its low bits cleared, and the address
@@ -586,23 +604,34 @@ void Board::store_decoded(uint32_t address, unsigned size, uint32_t value, Maste
 uint16_t Board::fetch(uint32_t address)
 {
     // address_error has taken a fetch from an odd address or the on-chip modules at this boundary.
+    uint16_t opcode = 0;
+    if (!code_at(address, opcode))
+        fail("instruction fetch from " + hex(address));
+    return opcode;
+}
+
+bool Board::code_at(uint32_t address, uint16_t &opcode) const
+{
     const Target t = decode(address, 2);
     switch (t.device)
     {
     case Target::Rom:
-        return uint16_t(big(&rom[t.offset], 2));
+        opcode = uint16_t(big(&rom[t.offset], 2));
+        return true;
     case Target::Buffer:
-        return uint16_t(big(&buffer[t.offset], 2));
+        opcode = uint16_t(big(&buffer[t.offset], 2));
+        return true;
     case Target::CardRom:
-        if (card_.present())
-            return uint16_t(card_.rom_byte(t.offset) << 8 | card_.rom_byte(t.offset + 1));
-        break;
+        if (!card_.present())
+            return false;
+        opcode = uint16_t(card_.rom_byte(t.offset) << 8 | card_.rom_byte(t.offset + 1));
+        return true;
     case Target::Ram:
-        return uint16_t(big(&ram[t.offset], 2));
+        opcode = uint16_t(big(&ram[t.offset], 2));
+        return true;
     default:
-        break;
+        return false;
     }
-    fail("instruction fetch from " + hex(address));
 }
 
 bool Board::peek(uint32_t address, uint8_t &value)
@@ -740,19 +769,9 @@ void Board::executing(uint32_t pc, uint16_t opcode, bool slot)
     constexpr uint16_t sleep = 0x001b;
     if (!options.clock || (opcode == sleep && cpu.state.sleep == Sh1::Sleep::Woken))
         return;
-    start_timing(pc, opcode, slot);
-}
-
-void Board::start_timing(uint32_t pc, uint16_t opcode, bool slot)
-{
-    const Target t = decode(pc, 2);
-    const bool bus = pipeline_.bus_fetch(pc, wide_fetch(t));
-    pipeline_.begin(opcode, bus);
     timing = true;
-    in_slot = slot;
-    timed_pc = pc;
-    if (bus)
-        advance(bus_states(sh7034_, t, pc, 2, false));
+    // Past a delay slot the destination follows.
+    pipeline_.begin(*this, opcode, (slot ? cpu.state.delay : pc + 2) + 2);
 }
 
 void Board::completed(bool branched)
@@ -760,18 +779,17 @@ void Board::completed(bool branched)
     if (!timing)
         return;
     timing = false;
-    // A BT or BF that branches and TRAPA have fetched the two instructions after them.
-    if (pipeline_.overruns(branched))
-        for (uint32_t pc = timed_pc + 2; pc != timed_pc + 6; pc += 2)
-        {
-            const Target t = decode(pc, 2);
-            const bool bus = pipeline_.bus_fetch(pc, wide_fetch(t));
-            pipeline_.overrun(bus);
-            if (bus)
-                advance(bus_states(sh7034_, t, pc, 2, false));
-        }
-    if (const uint64_t rest = pipeline_.finish(sh7034_.cycles(), branched, in_slot))
-        advance(rest);
+    const Sh1::State &s = cpu.state;
+    pipeline_.finish(*this, branched, s.delay ? s.delay : s.pc);
+    // A data access that splits the next instruction's first slot passes with this one (section 7.3).
+    // It splits none of an address error's entry, which starts in that instruction's place.
+    if (!pipeline_.outstanding() || cpu_fault || sh7034_.dma_fault_pending() || (s.pc & 1))
+        return;
+    const uint32_t second = (s.delay ? s.delay : s.pc + 2) + 2;
+    const bool bus = !(second & 2) || !wide_fetch(decode(second, 2));
+    uint16_t opcode = 0;
+    if (code_at(s.pc, opcode) && pipeline_.splits(opcode, bus))
+        pipeline_.settle(*this);
 }
 
 // The PC's coverage flag, by the region it was fetched from.
@@ -830,33 +848,22 @@ unsigned Board::interrupt_request(unsigned &vector)
     }
 }
 
-void Board::entry_started(bool illegal, uint32_t pc, bool woke)
+void Board::entry_started(bool illegal, uint32_t next, bool woke)
 {
     if (!options.clock)
         return;
     if (woke)
         advance(wake_states);
+    timing = true;
     if (illegal)
-    {
-        start_timing(pc, trapa, false);
-        return;
-    }
-    // The fetch from the code the entry leaves, a bus cycle whatever was fetched before it.
-    advance(std::max(1u, bus_states(sh7034_, decode(pc, 2), pc, 2, false)));
-    timing = entering = true;
+        pipeline_.begin(*this, trapa, next + 2);
+    else
+        pipeline_.begin_entry(*this);
 }
 
 void Board::entry_completed()
 {
-    if (!timing)
-        return;
-    if (!entering)
-    {
-        completed(true);
-        return;
-    }
-    timing = entering = false;
-    advance(entry_states);
+    completed(true);
 }
 
 void Board::interrupt_accepted(unsigned vector, unsigned level, unsigned mask)
@@ -873,7 +880,6 @@ void Board::interrupt_accepted(unsigned vector, unsigned level, unsigned mask)
 void Board::interrupt_entered(unsigned vector, uint32_t handler)
 {
     sh7034_.interrupt_accepted(vector);
-    pipeline_.flush();
     // The entry at that place is the interrupt's unless the log leaves the kind out.
     if (accepted_entry < logbook_.entries.size() && logbook_.entries[accepted_entry].kind == LogKind::Interrupt)
         logbook_.entries[accepted_entry].address = handler;
@@ -884,7 +890,6 @@ void Board::exception_entered(unsigned vector)
     // An address error's entry ignores the address errors its own stacking raises.
     in_fault_entry = taking_fault;
     taking_fault = false;
-    pipeline_.flush();
     log(LogKind::Exception, 0, vector, in_fault_entry ? fault_text : std::string());
     logbook_.trace_exception(vector);
 }

@@ -47,14 +47,15 @@ class Sh7034
     // the controller has decided on, its level and vector, 0 for none.
     //
     // With the clock the controller takes 2 states to decide on NMI, the user break and an on-chip
-    // module's request, and 3 on an IRQ (Table 5.5). The CPU takes the decision as the last state
-    // of an instruction starts, so the boundary that accepts a request comes 3 cycles or more
-    // after it, 4 for an IRQ. Measured on a console for ITU0's compare match under code in the
-    // on-chip RAM. The IRQ's and the user break's times are unconfirmed.
+    // module's request, and 3 on an IRQ (Table 5.5). The CPU takes the decision as the instruction
+    // the interrupt replaces starts to decode, which the board gives at each boundary
+    // (Programming Manual Figure 7.95). Measured on a console for ITU0's compare match under code
+    // in the on-chip RAM and in the buffer DRAM. The IRQ's and the user break's times are
+    // unconfirmed.
     //
-    // deciding gets the cycle at which the first request above mask that the controller is still
-    // deciding on is ready, 0 for none.
-    static constexpr uint64_t module_decision = 3, irq_decision = 4;
+    // deciding gets the cycle at which this boundary could accept the first request above mask that
+    // the controller had not decided on in time, 0 for none.
+    static constexpr uint64_t module_decision = 2, irq_decision = 3;
     unsigned interrupt_request(unsigned &vector, unsigned mask, uint64_t &deciding) const;
     void interrupt_accepted(unsigned vector);
     // IRQ6 and IRQ7 input levels from the board, true while asserted (low).
