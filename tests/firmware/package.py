@@ -110,8 +110,8 @@ HARNESS_FLAGS = binding.DEVICE_TIMING | binding.CLOCK
 # 524,288 cycles. Its handler takes 15 instructions.
 OVI4 = 98
 # Host command 00 to its CMOK: the instructions it is given, and the range the cycles of each fall
-# in on average. Its IRQ6, vector 70, reaches the handler after the interrupt controller's four
-# cycles, up to two more of the idle loop's branch, and the entry's nine.
+# in on average. Its IRQ6, vector 70, reaches the handler after the interrupt controller's three
+# cycles and the decode stage's one, up to two more of the idle loop's branch, and the entry's nine.
 COMMAND_INSTRUCTIONS, COMMAND_RATE = 10_000, (1.5, 1.8)
 IRQ6, COMMAND_ENTRY = 70, (13, 15)
 # The sector provider's disc has no header, so E0, reading into CHECK_PARTITION, refuses it with

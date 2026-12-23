@@ -320,15 +320,17 @@ void onchip_loads()
     // Longword loads from the on-chip RAM, each between NOPs and back to back, with the code in the
     // on-chip ROM and in the on-chip RAM. A load at a longword address takes one cycle and one at a
     // word address two. On a console four loads with an ADD after each took 12 cycles at longword
-    // addresses, as eight ADDs did, and 16 at word addresses.
+    // addresses, as eight ADDs did, and 16 at word addresses. The last two follow a load of R2 at a
+    // longword address with ADD #1,R2, which waits for it, and with MOV #1,R2, which does not.
     const struct
     {
         std::vector<uint16_t> unit;
         uint32_t start;
         unsigned repeats, cycles;
     } runs[] = {
-        {{load_l, nop}, 0x400, 1, 1 + 1}, {{load_l, nop}, 0x402, 1, 2 + 1}, {{load_l, nop}, 0x400, 4, 8},
-        {{load_l, nop}, 0x402, 4, 12},    {{load_l}, 0x400, 8, 12},         {{load_l}, 0x402, 8, 12},
+        {{load_l, nop}, 0x400, 1, 1 + 1},  {{load_l, nop}, 0x402, 1, 2 + 1}, {{load_l, nop}, 0x400, 4, 8},
+        {{load_l, nop}, 0x402, 4, 12},     {{load_l}, 0x400, 8, 12},         {{load_l}, 0x402, 8, 12},
+        {{load_l, add_1_r2}, 0x400, 1, 3}, {{load_l, 0xe201}, 0x400, 1, 2},
     };
     for (const auto &run : runs)
     {
@@ -354,7 +356,7 @@ void onchip_loads()
 // A loop of five cycles a turn from the on-chip RAM, or from the buffer DRAM, between two reads of
 // TCNT0, and what falls in it: nothing, ITU0's compare match A some cycles in, a TRAPA ahead of it
 // or that match out of SLEEP. The handler is in the buffer DRAM: it reads TCNT0, clears the flag and
-// ends in a load and RTE. The vector is in the on-chip RAM.
+// ends in a load and RTE. The vector is in the on-chip RAM, in the handler's DRAM row or in another.
 struct Loop
 {
     enum Kind
@@ -367,9 +369,11 @@ struct Loop
     unsigned loop, handler, from_match; // cycles in the loop, to the handler's read from the loop's and from the match
 };
 
-Loop measured_loop(bool dram, Loop::Kind kind, unsigned delay)
+constexpr uint32_t onchip_vector = 0x0f000800, row_vector = 0x09001660, far_vector = 0x09010000;
+
+Loop measured_loop(bool dram, uint32_t vector, Loop::Kind kind, unsigned delay)
 {
-    constexpr uint32_t image = 0x09001600, handler = image + 0x40, vector = 0x0f000800;
+    constexpr uint32_t image = 0x09001600, handler = image + 0x40;
     constexpr uint32_t tcnt0 = 0x05ffff08, tier0 = 0x05ffff06;
     Program p;
     p.loop();
@@ -417,26 +421,31 @@ void console_loop()
     // Each figure is what a console gave: the loop alone, what it loses to an interrupt and to a
     // TRAPA with the same handler, the cycles from TRAPA's loop to the handler's read, and those
     // from the match to that read, asleep and at ten delays in a row, which show the wait for the
-    // instruction under way.
+    // instruction under way. With the loop in the DRAM and the vector in another row the console gave
+    // two figures at most delays, so that placement is left out.
     const struct
     {
         bool dram;
+        uint32_t vector;
         unsigned bare, interrupt, trap, trap_read, asleep;
         unsigned matches[10];
     } figures[] = {
-        {false, 62, 35, 33, 14, 21, {18, 18, 20, 19, 18, 18, 18, 20, 19, 18}},
-        {true, 123, 37, 35, 16, 22, {19, 20, 19, 24, 23, 22, 21, 20, 19, 20}},
+        {false, onchip_vector, 62, 35, 33, 14, 21, {18, 18, 20, 19, 18, 18, 18, 20, 19, 18}},
+        {false, row_vector, 62, 38, 36, 17, 24, {21, 21, 23, 22, 21, 21, 21, 23, 22, 21}},
+        {false, far_vector, 62, 44, 42, 23, 30, {27, 27, 29, 28, 27, 27, 27, 29, 28, 27}},
+        {true, onchip_vector, 123, 37, 35, 16, 22, {19, 20, 19, 24, 23, 22, 21, 20, 19, 20}},
+        {true, row_vector, 123, 40, 38, 19, 25, {22, 23, 22, 27, 26, 25, 24, 23, 22, 23}},
     };
     for (const auto &f : figures)
     {
         constexpr unsigned far = 5000; // past the loop's end
-        CHECK(measured_loop(f.dram, Loop::Bare, far).loop == f.bare);
-        const Loop trap = measured_loop(f.dram, Loop::Trap, far);
+        CHECK(measured_loop(f.dram, f.vector, Loop::Bare, far).loop == f.bare);
+        const Loop trap = measured_loop(f.dram, f.vector, Loop::Trap, far);
         CHECK(trap.loop == f.bare + f.trap && trap.handler == f.trap_read);
-        CHECK(measured_loop(f.dram, Loop::Asleep, 64).from_match == f.asleep);
+        CHECK(measured_loop(f.dram, f.vector, Loop::Asleep, 64).from_match == f.asleep);
         for (unsigned i = 0; i < 10; ++i)
         {
-            const Loop match = measured_loop(f.dram, Loop::Match, 40 + i);
+            const Loop match = measured_loop(f.dram, f.vector, Loop::Match, 40 + i);
             CHECK(match.from_match == f.matches[i] && match.loop == f.bare + f.interrupt);
         }
     }

@@ -12,7 +12,8 @@
 //   7.4.3). So a load there takes one state at a longword address and two at a word address, as
 //   measured on a console.
 // - An instruction that uses the register the one before it loaded splits the slot as well
-//   (section 7.5).
+//   (section 7.5). One that only writes that register does not, and none does after LDC.L, both
+//   unconfirmed but for a BT after LDC.L into SR.
 // - A delayed branch and RTE execute in a slot without a fetch: their delay slot's is made, and the
 //   destination's follows (Figures 7.82 and 7.92). So do the instructions that hold the next one
 //   back, and the entry of an interrupt (Figure 7.95).
@@ -20,7 +21,8 @@
 // An instruction's cycles run from its execution to the next one's (section 7.3). At the boundary
 // before an instruction its own fetch and the next one's are made, and the clock is where its
 // execution starts. The data access of the instruction before may then have states left, which pass
-// beside it.
+// beside it. States of that access that passed already, as a register's do before it acts, have the
+// clock that far past the execution's start.
 #include <array>
 #include <cstdint>
 
@@ -198,10 +200,12 @@ class Pipeline
     //   fetch and the one after it (Figure 7.78).
     // - TRAP: TRAPA, one with the fetch, one more, its three accesses, one more, then two with the
     //   handler's fetches (Figure 7.93). An illegal instruction's entry is the same (Figure 7.97).
+    //   There the manual has the fetch depend on the instruction, so making it always is unconfirmed.
     // - BRANCH: BRA, BSR, JMP, JSR and RTS, one without a fetch and one with the destination's.
     // - RETURN: RTE, one without a fetch, its two accesses and one with the destination's.
     // - LOAD_CONTROL: LDC.L and TST.B, one without a fetch, the access and one with it (Figures 7.84
-    //   and 7.75). TST.B writes nothing.
+    //   and 7.75). TST.B writes nothing, and that it has no second access is unconfirmed: Figure 7.75
+    //   draws one.
     // - STORE_CONTROL: STC.L, one without a fetch and one with the access and it (Figure 7.85).
     // - MODIFY: AND.B, OR.B and XOR.B, as LOAD_CONTROL, and their write beside the next instruction
     //   (Figure 7.75).

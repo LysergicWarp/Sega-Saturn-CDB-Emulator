@@ -508,6 +508,11 @@ An instruction's cycles follow its kind and the memory it uses:
   the third (Programming Manual Figure 7.6).
 - A slot takes the states of its longest stage, one at least. A data access and a fetch with a bus
   cycle split their slot, which takes the states of both (Programming Manual 7.2.3 and 7.4.1).
+- An access to a register, on-chip or outside, acts at its end, but a read of an on-chip module's
+  register takes its value in the first state of its last bus cycle. The console's figures below,
+  read from TCNT0, fit that together with the interrupt controller's 2 states.
+- The states up to there pass with the instruction that makes the access, and the instruction after
+  it shows that many fewer, down to 0. Their sum is the same.
 - A bus cycle takes the states the bus state controller's registers give as last written (Hardware
   Manual 8.2), so code that rewrites them is followed, and before the firmware's setup the reset
   values apply. A longword on a 16-bit bus is two cycles.
@@ -536,7 +541,8 @@ An instruction's cycles follow its kind and the memory it uses:
   slot's.
 - An instruction that uses the register the one before it loaded executes after the load's data
   access. That costs a state where no fetch's bus cycle splits the slot already (Programming Manual
-  7.5). A BT after an LDC.L into SR does not wait, as on a console.
+  7.5). One that only writes that register does not wait, and no instruction waits after an LDC.L.
+  On a console a BT after an LDC.L into SR does not.
 - MULS, MULU and MAC.W keep the multiplier for three states, and an instruction that reaches it
   sooner waits: another multiply, MAC.W, CLRMAC, or an LDS or STS of MACH or MACL (Programming
   Manual 7.7.2).
@@ -563,9 +569,9 @@ An interrupt waits for the interrupt controller, and its entry takes its cycles:
   table and the handler in on-chip memory, one more than TRAPA (Programming Manual Figures 7.93 and
   7.95). Each access and fetch takes the states of its memory and moves the DRAM's open row. An
   address error's entry takes the same.
-- An illegal instruction's entry takes TRAPA's slots (Programming Manual Figure 7.97).
-- An entry that ends SLEEP takes 3 states more. In SLEEP a run passes the controller's decision on
-  the request by itself.
+- An illegal instruction's entry takes TRAPA's slots, with the fetches of the two instructions after
+  it (Programming Manual Figure 7.97).
+- An entry that ends SLEEP takes 3 states more. In SLEEP a run passes the request's wait by itself.
 - On a console ITU0's compare match A, under a loop in the on-chip RAM with the stack and the
   vector there, reached a handler in the buffer DRAM in 18 to 20 cycles by the handler's read of
   TCNT0, and in 21 out of SLEEP. Under a loop in the DRAM both took one cycle more, and the wait
@@ -583,6 +589,15 @@ What takes no cycles, and what is unconfirmed:
 - Unconfirmed: the multiplier's states but for MULS.W back to back, the access times of the MPEG
   card's registers and ROM, the precharge in RAS up mode and without burst operation, and the two
   bus cycles of a longword in the on-chip registers' 16-bit half and of a word in their 8-bit half.
+- Unconfirmed: the state in which a read of an on-chip register takes its value, of which the
+  manuals say nothing.
+- Unconfirmed of a loaded register, where the Programming Manual (7.5, printed 175) has a wait: none
+  for an instruction that only writes it, and none after an LDC.L for any but a BT after one into
+  SR. The manual names ADDC there.
+- Unconfirmed: no second access for TST.B, which Programming Manual Figure 7.75 draws for it as for
+  AND.B, OR.B and XOR.B.
+- Unconfirmed of an illegal instruction's entry: the fetch of the second instruction after it. The
+  Programming Manual (printed 249) says that it depends on the illegal instruction, and not how.
 - Unconfirmed of an interrupt: the wait of an IRQ and of a user break on data, a fetch from the code
   SLEEP leaves as it wakes, which is this model's reading of the cycle code in the DRAM adds there,
   the 3 states out of SLEEP for an address error, and a request accepted at the end of another's
@@ -601,19 +616,19 @@ The timers and the devices on the clock:
 - TCNT wrapping past `0xffff` sets OVF. A compare clear at `0xffff` sets none, unconfirmed: the
   manual says so only for a clear by input capture.
 - A flag is set at the cycle of its count, and its interrupt waits from there.
-- The clock stands still while the CPU sleeps, until the caller advances it, but for the interrupt
-  controller's decision on a request that ends the SLEEP.
+- The clock stands still while the CPU sleeps, until the caller advances it, but for the wait of a
+  request that ends the SLEEP.
 - A compare match the caller raises with `cdblock_timer_compare` sets TCNT to the register's value
   and its flag, without counter clear or buffer transfer. With the clock on, the next count then
   matches again.
 - SCI1's serial frames take their bit times ([the serial line](#the-serial-line)).
 - `cdblock_clock_next` gives the cycles until the next event that can raise an enabled interrupt,
-  the disc drive's next action, or the interrupt controller's decision on a request above SR's
-  mask. A caller that knows the CPU is idle can advance by that much instead of running
-  instructions. The library never decides that by itself. Each subcode frame of a read is a drive
-  action, 98 a sector period, whether or not flag 5 is enabled.
-- The Python harness runs the idle loop through an event 4 cycles off or nearer, which may be
-  that decision, and skips to any other.
+  the disc drive's next action, or the end of the wait of a request above SR's mask: the interrupt
+  controller's states and the decode stage's. A caller that knows the CPU is idle can advance by
+  that much instead of running instructions. The library never decides that by itself. Each subcode
+  frame of a read is a drive action, 98 a sector period, whether or not flag 5 is enabled.
+- The Python harness runs the idle loop through an event 4 cycles off or nearer, which may be the
+  end of such a wait, and skips to any other.
 - A channel started with an external clock, in phase counting, synchronous operation, or
   complementary or reset-synchronized PWM counts nothing and is a strict check.
 

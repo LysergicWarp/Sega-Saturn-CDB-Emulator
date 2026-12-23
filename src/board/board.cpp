@@ -440,8 +440,9 @@ void Board::store(uint32_t address, unsigned size, uint32_t value, Master master
 //   the instruction goes on after it. With a user break set it acts at its end, where the break
 //   requests its interrupt.
 // - A device's register acts at the access's end, but a read of an on-chip module's register in the
-//   first of its bus cycle's states. On a console a handler that read TCNT0 at once gave the time
-//   of an entry whose request the controller decided on in Table 5.5's two states.
+//   first state of its last bus cycle. On a console a handler that read TCNT0 at once gave the time
+//   of an entry whose request the controller decided on in Table 5.5's two states. Unconfirmed: the
+//   two are measured together only, and no other register is.
 void Board::pass_access(uint32_t address, unsigned size, bool write)
 {
     pipeline_.before_access(*this);

@@ -100,7 +100,7 @@ class Board final : public Sh1Port, public DrivePort
     }
     // Cycles until the next timer event, timed SCI0 transfer end or SCI1 event whose interrupt is
     // enabled, the serial line's next byte while SCR1 enables RXI and ERI, the drive's next action,
-    // or the interrupt controller's decision on a request above SR's mask.
+    // or the end of the wait of a request above SR's mask.
     uint64_t next_event() const;
     Sh1::State &cpu_state()
     {
