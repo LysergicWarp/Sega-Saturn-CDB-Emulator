@@ -272,8 +272,8 @@ class DiscDrive final : public Drive
     // Puts the disc in or takes it out, through an open tray. Taking it out clears its tracks,
     // sectors, subcode and sector states. The providers stay with the drive.
     void set_disc(bool in);
-    // A raw sector of 2352 bytes read at frame_address, in place of one with only a mode 1 header,
-    // or of an audio sector's silence.
+    // A raw sector of 2352 bytes, the size invalid_sector() accepts, read at frame_address, in place
+    // of one with only a mode 1 header, or of an audio sector's silence.
     void write_sector(uint32_t frame_address, std::vector<uint8_t> raw)
     {
         sectors[frame_address] = std::move(raw);
@@ -290,8 +290,8 @@ class DiscDrive final : public Drive
         tracks = std::move(list);
         lead_out = end;
     }
-    // count frames from frame_address on, which invalid_range() accepts, hold state, an unreadable
-    // sector with decoder status status. A later call wins where they overlap.
+    // count frames from frame_address on hold state, an unreadable sector with decoder status
+    // status. The range is one invalid_range() accepts. A later call wins where they overlap.
     void set_sectors(uint32_t frame_address, uint32_t count, Sector state, uint16_t status)
     {
         spans.push_back({frame_address, frame_address + count, state, status});
