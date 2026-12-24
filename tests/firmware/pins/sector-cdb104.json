@@ -71,7 +71,7 @@
   "report-third-retry-gives-up": {"exitPc": "00003750", "instructions": 41, "traps": 0, "messages": []},
   "report-status-1": {"exitPc": "00003bb6", "instructions": 22, "traps": 0, "messages": []},
   "report-status-5-ignored": {"exitPc": "09070000", "instructions": 22, "traps": 0, "messages": []},
-  "report-state-13-ignored": {"exitPc": "09070000", "instructions": 15, "traps": 0, "messages": []},
+  "report-state-19-ignored": {"exitPc": "09070000", "instructions": 15, "traps": 0, "messages": []},
   "report-state-4-table": {"exitPc": "00003ba0", "instructions": 19, "traps": 0, "messages": []},
   "task6-06070002-state-0": {"exitPc": "00002796", "instructions": 24, "traps": 0, "messages": []},
   "task6-06810002-state-0": {"exitPc": "00002796", "instructions": 29, "traps": 0, "messages": []},

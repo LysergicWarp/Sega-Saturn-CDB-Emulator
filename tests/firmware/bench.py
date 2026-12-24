@@ -85,10 +85,10 @@ def drive_frame(report):
     return bytes(report) + bytes([~sum(report) & 0xFF, 0])
 
 
-def drive_command(*head, kind=1):
-    """The 12 bytes task 6 stages for a drive command: its first bytes, byte 10, which is 2 for a
-    data track and 1 for audio, and byte 11."""
-    return bytes(head).ljust(10, b"\0") + bytes([kind, 1])
+def drive_command(*head, speed=1):
+    """The 12 bytes task 6 stages for a drive command: its first bytes, byte 10, which behaves as the
+    drive's speed, 1 single and 2 double, and byte 11."""
+    return bytes(head).ljust(10, b"\0") + bytes([speed, 1])
 
 
 # The sector buffer.
@@ -373,15 +373,12 @@ class Bench:
         require(IRQ7 in self.interrupts(start) and self.exit == IDLE, "idle after IRQ7")
         self.returned(before, "IRQ7")
 
-    def deferred(self, tcnt=None, at=IDLE):
-        """A deferred post: compare match B, then the tasks it wakes run to idle or the stop at. Later
-        reads of TCNT4 count from tcnt where the case gives one."""
+    def deferred(self, at=IDLE):
+        """A deferred post: compare match B, then the tasks it wakes run to idle or the stop at."""
         bd = self.bd
         require(bd.peek8(TIER4) & 2, "compare match B enabled")
         self.compare_interrupted, start = bd.cpu(), bd.log_count()
         bd.timer_compare(4, True)
-        if tcnt is not None:
-            bd.timer_counter(4, tcnt)
         self.run({at})
         require(IMIB4 in self.interrupts(start) and self.exit == at, f"0x{at:04x} after the deferred post")
 

@@ -9,8 +9,8 @@ layer.
 - After each step the filters, connections, partitions, free pool and slots in memory equal a model
   the test changes the same way (buffer_model.py).
 - A copy, a move and a size interrupted by another command: a task is stopped at an address and the
-  host's command arrives there. The size counted under a move ends where its next read would leave the
-  buffer.
+  host's command arrives there. The size counted under a move ends before a read past the buffer, where
+  no device answers and the library ends the run.
 - Tasks 4 and 13 entered at their wakes with a message and a request in memory.
 - Pinned: where each case ends, its instructions from idle, the interrupts accepted, the exceptions
   entered and the responses, and the area's instructions the cases reach.
@@ -655,6 +655,7 @@ def task4_messages(b):
         require(b.written(HIRQ) == written, f"{message:08x}: writes to 0x0a00001e")
     for message in (0x04810041, 0x04810050, 0x04050040, 0x04070048, 0x04070052):
         wake(message, 0x40000064, 0x03000002, [])
+    b.compare("nothing applied")
     wake(0x04070040, 0x40000064, 0x03000002, [SETTING_DONE])
     m.range(3, 100, 2)
     wake(0x04070042, 0x42010001, 0x04050000, [SETTING_DONE])

@@ -1400,11 +1400,12 @@ are left out: part of their code is at other addresses.
 - `sector`: a sector's delivery through the filters, the decoder queue, the slots of a partition,
   their release, the free pool and the connections, and task 6's ring seek reports and message
   dispatch, each routine entered on its own.
-- `sectordata`: `60` to `64` through task 12, the checks each makes on a request, and the handlers
-  groups 6 and 7 lead to.
+- `sectordata`: the sector lengths `60` sets, `61` to `64` through task 12, the checks each makes on a
+  request, and the handlers groups 6 and 7 lead to.
 - `buffer`: groups 4 and 5 with `65` to `67`: the filters, the connections and the partitions set,
   read and searched, sectors copied and moved, also with another command on the way, compared after
-  each step with a model of the buffer.
+  each step with a model of the buffer. One case, `52` during a move, stops before the firmware reads
+  past the buffer, where no device answers and the library ends the run ([checks](#checks)).
 - `playback`: `01` to `04`, `10` to `12` and `20` with the drive started from its reports: each
   drive command, the drive states it goes through, and the gate that holds data commands back
   while a transfer is open.

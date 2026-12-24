@@ -209,10 +209,11 @@ def request_not_taken_waits(b):
     fill(b, 2, 1)
     b.bd.poke(0x0F000724, b"\x01")
     s = b.status_byte()
-    for cr1 in (0x6100, 0x6200, 0x6400):
-        require(b.host(cr1, 0, 0x0200, 1)[0] >> 8 == s | 0x80, f"{cr1:04x} waits")
+    for command in ((0x6100, 0, 0x0200, 1), (0x6200, 0, 0x0200, 1), (0x6400, 7, 0x0300, 5)):
+        require(b.host(*command)[0] >> 8 == s | 0x80, f"{command[0]:04x} waits")
     b.posted([], "nothing posted")
-    require(b.bd.peek32(0x0F00071C) == 0x64000000, "the kept request unchanged")
+    require(b.bd.peek32(0x0F00071C) == 0x64000000 and b.bd.peek32(0x0F000720) == 0x02000001,
+            "fill's request still kept")
 
 
 def put_without_slots(b):

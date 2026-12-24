@@ -42,8 +42,12 @@ TIMEOUT = 200000 - (6 * 200000 >> 8)
 # of 04, which it saves.
 RESULT, GATE, BUSY, DISC_STATE, SAVED_SETTINGS = 0x0F000787, 0x0F000788, 0x0F0007B0, 0x0907ADCB, 0x0907ADD0
 SETTINGS = (0x0F00025C, 0x0F000262, 0x0F000263)
-# The host status, the hardware flag, the card's flags and the version of a loaded card extension.
+# The check's score, then its sector index, pass count and seek phase.
+SCORE, COUNTS = 0x0F000789, (0x0907ADCA, 0x0907ADCC, 0x0907ADCF)
+# The host status, the hardware flag, the card's flags, the version of a loaded card extension and the
+# buffer-full byte.
 HOST_STATUS, HARDWARE_FLAG, CARD_FLAGS, CARD_VERSION = 0x0F00028A, 0x0F00027D, 0x0F000892, 0x0F0002FD
+BUFFER_FULL = 0x0F00034B
 # E0's parameters, the message task 7 or 9 took, and the byte that tells task 9 what was asked for.
 PARAMETERS, TAKEN, CARD_REQUEST = 0x0907ADB0, 0x09075384, 0x0907538A
 BUFFER_RAM, BUFFER_RAM_SIZE = 0x09000000, 0x80000
@@ -187,8 +191,9 @@ def rejected(b, response, buffer_ram):
     require(not buffer_ram, "the buffer RAM unchanged")
 
 
-def completed(b, response, buffer_ram, result):
-    """E0 for the disc, ended by task 7 at once: the result, 0x200 to 0x0a00001e and task 6 told."""
+def completed(b, response, buffer_ram, result, cleared):
+    """E0 for the disc, ended by task 7 at once: the result, 0x200 to 0x0a00001e and task 6 told. In
+    the buffer RAM the addresses in cleared may change too."""
     bd = b.bd
     require(b.exit == TASK6_DISPATCH and b.traps() == 4, "task 7's turn, then task 6's")
     require(b.posts == [(14, 0x07810008, 0x0F000110), (7, 0x06070003, 0x0F0000E0)], "the request, then the end")
@@ -204,14 +209,15 @@ def completed(b, response, buffer_ram, result):
     require(response == CACHED, "the kept response")
     require([(e.pc, e.address, e.value) for e in b.after_answer()] == [(0x8C7C, HIRQ, 0x200)], "0x200 to 0x0a00001e alone")
     require(bd.peek32(TAKEN) == 0x07810008, "the message kept")
-    only(buffer_ram, [(PARAMETERS, PARAMETERS + 8), (SAVED_SETTINGS, SAVED_SETTINGS + 3), (TAKEN, TAKEN + 4)], "buffer RAM")
+    only(buffer_ram, [(PARAMETERS, PARAMETERS + 8), (SAVED_SETTINGS, SAVED_SETTINGS + 3), (TAKEN, TAKEN + 4)]
+         + [(a, a + 1) for a in cleared], "buffer RAM")
 
 
-def completes(result, *words, passed=(), not_passed=()):
+def completes(result, *words, passed=(), not_passed=(), cleared=()):
     """The check of an E0 that completes: its CR1..CR4 kept where the case gives them, and the
     addresses its way passed or did not."""
     def check(b, response, buffer_ram):
-        completed(b, response, buffer_ram, result)
+        completed(b, response, buffer_ram, result, cleared)
         if words:
             require(b.words(PARAMETERS, 4) == list(words), "CR1..CR4 kept")
         require(all(map(b.visited, passed)) and not any(map(b.visited, not_passed)), "the way to the result")
@@ -258,8 +264,18 @@ def not_reached(entry):
     return check
 
 
-command("e0-disc-completes-without-disc", 0xE000, 0, 0, 0, completes(0, 0xE000, 0, 0, 0))
-command("e0-disc-parameters-partition-23", 0xE012, 0x3400, 0x17FE, 0xDCBA, completes(0, 0xE012, 0x3400, 0x17FE, 0xDCBA))
+def old_result(*settings):
+    """The result of an earlier check in memory, then bytes at an address each."""
+    def setup(b):
+        poke8(b, RESULT, 0x5A)
+        for address, value in settings:
+            poke8(b, address, value)
+    return setup
+
+
+command("e0-disc-completes-without-disc", 0xE000, 0, 0, 0, completes(0, 0xE000, 0, 0, 0), old_result())
+command("e0-disc-parameters-partition-23", 0xE012, 0x3400, 0x17FE, 0xDCBA, completes(0, 0xE012, 0x3400, 0x17FE, 0xDCBA),
+        old_result())
 command("e0-disc-partition-24-rejected", 0xE000, 0, 0x1800, 0, partition_24)
 command("e0-subcode-2-rejected", 0xE000, 2, 0, 0, rejected)
 command("e0-subcode-255-rejected", 0xE000, 0xFF, 0, 0, rejected)
@@ -277,6 +293,7 @@ command("e0-busy-rejected-at-entry", 0xE000, 0, 0, 0, not_reached(0x2270), lambd
 def then_e1(b):
     """E1 while task 6 runs, once E0 has completed."""
     bd = b.bd
+    old_result()(b)
     b.command(0xE000, extra=ENDS)
     require(b.exit == TASK6_DISPATCH and bd.peek8(BUSY) == 0, "E0 completed")
     b.posts.clear()
@@ -290,7 +307,7 @@ def then_e1(b):
     require(bd.peek32(CURRENT) == r and bd.peek8(r + 1) == 5 and bd.peek32(0x0F0001E0) == 0, "task 6 runs on")
 
 
-CASES.append(("e0-disc-then-e1", "reset", then_e1))
+CASES.append(("e0-disc-then-e1", "reset, the idle state changed", then_e1))
 
 
 # E0 for the disc by the host status and the TOC.
@@ -302,25 +319,29 @@ def with_toc(first, last, control):
     return setup
 
 
+def audio_disc(first, last):
+    """A TOC of audio tracks, with the score and the counts of an earlier check in memory."""
+    def setup(b):
+        with_toc(first, last, AUDIO)(b)
+        for address in (SCORE, *COUNTS):
+            poke8(b, address, 0x77)
+    return setup
+
+
 def audio_result(thirty, not_passed=()):
     """Result 1, no data track, with the flag of a TOC of 30 tracks."""
     def check(b, response, buffer_ram):
-        completes(1, not_passed=not_passed)(b, response, buffer_ram)
+        completes(1, not_passed=not_passed, cleared=COUNTS)(b, response, buffer_ram)
         bd = b.bd
-        require(tuple(bd.peek(GATE, 3)) == (0xFF, 0, thirty), "gate open, no score, the 30-track flag")
-        require(all(bd.peek8(a) == 0 for a in (0x0907ADCA, 0x0907ADCC, 0x0907ADCF)), "the check's counts cleared")
+        require(tuple(bd.peek(GATE, 3)) == (0xFF, 0, thirty), "gate open, the score cleared, the 30-track flag")
+        require(all(bd.peek8(a) == 0 for a in COUNTS), "the check's counts cleared")
     return check
-
-
-def buffer_full_setup(b):
-    poke8(b, HOST_STATUS, 1)
-    poke8(b, 0x0F00034B, 1)
 
 
 def report_counts(set_bit3, clear_bit3):
     """A TOC of 30 tracks from 256 lead-in reports, of which one kind is under a quarter."""
     def setup(b):
-        with_toc(1, 30, AUDIO)(b)
+        audio_disc(1, 30)(b)
         for address, count in ((0x0F0002E0, 0x100), (0x0F0002E4, set_bit3), (0x0F0002E8, clear_bit3)):
             poke32(b.bd, address, count)
     return setup
@@ -338,15 +359,16 @@ def before_timer(b, response, buffer_ram):
                       (TAKEN, TAKEN + 4)], "buffer RAM")
 
 
-command("e0-disc-drive-state-6", 0xE000, 0, 0, 0, completes(0, passed=[0x8544]), lambda b: poke8(b, HOST_STATUS, 6))
-command("e0-disc-drive-state-7", 0xE000, 0, 0, 0, completes(0, passed=[0x854E]), lambda b: poke8(b, HOST_STATUS, 7))
-command("e0-disc-busy-byte-034b", 0xE000, 0, 0, 0, completes(0, passed=[0x855E], not_passed=[0x8564]), buffer_full_setup)
-command("e0-disc-audio-toc", 0xE000, 0, 0, 0, audio_result(0), with_toc(1, 10, AUDIO))
-command("e0-disc-audio-toc-30-tracks", 0xE000, 0, 0, 0, audio_result(1), with_toc(3, 32, AUDIO))
+command("e0-disc-host-status-6", 0xE000, 0, 0, 0, completes(0, passed=[0x8544]), old_result((HOST_STATUS, 6)))
+command("e0-disc-host-status-7", 0xE000, 0, 0, 0, completes(0, passed=[0x854E]), old_result((HOST_STATUS, 7)))
+command("e0-disc-buffer-full", 0xE000, 0, 0, 0, completes(0, passed=[0x855E], not_passed=[0x8564]),
+        old_result((HOST_STATUS, 1), (BUFFER_FULL, 1)))
+command("e0-disc-audio-toc", 0xE000, 0, 0, 0, audio_result(0), audio_disc(1, 10))
+command("e0-disc-audio-toc-30-tracks", 0xE000, 0, 0, 0, audio_result(1), audio_disc(3, 32))
 command("e0-disc-toc-count-gate-e4", 0xE000, 0, 0, 0, audio_result(0, [0x858E]), report_counts(0x3F, 0x40))
 command("e0-disc-toc-count-gate-e8", 0xE000, 0, 0, 0, audio_result(0, [0x858E]), report_counts(0x40, 0x3F))
 command("e0-disc-data-toc-reaches-timer", 0xE000, 0, 0, 0, before_timer, with_toc(1, 10, DATA))
-command("e0-disc-without-summary-bit1", 0xE000, 0, 0, 0, completes(0), lambda b: poke8(b, HARDWARE_FLAG, 0))
+command("e0-disc-without-summary-bit1", 0xE000, 0, 0, 0, completes(0), old_result((HARDWARE_FLAG, 0)))
 command("e0-subcode-0-rejects-0892-bit7", 0xE000, 0, 0, 0, rejected, lambda b: poke8(b, CARD_FLAGS, 0x80))
 command("e0-subcode-1-rejects-0892-bit7", 0xE000, 1, 0, 0, rejected, lambda b: poke8(b, CARD_FLAGS, 0x80))
 command("e0-mpeg-requires-summary-bit1", 0xE000, 1, 0, 0, rejected, lambda b: poke8(b, HARDWARE_FLAG, 0))
@@ -487,9 +509,10 @@ def timed_out(result, gate):
     return check
 
 
-for state, result in ((2, 0), (3, 0), (6, 3), (7, 4), (0, 3)):
+# State 7 keeps the result, so one no other state stores is there before.
+for state, before, result in ((2, 4, 0), (3, 4, 0), (6, 4, 3), (7, 0x5A, 0x5A), (0, 4, 3)):
     entered(f"task7-07070000-state-{state}", TASK7_DISPATCH, {0x8BD4},
-            message_setup(TASK7_TIMER, (DISC_STATE, state), (RESULT, 4), (GATE, 0xFF)),
+            message_setup(TASK7_TIMER, (DISC_STATE, state), (RESULT, before), (GATE, 0xFF)),
             timed_out(result, 0xFF if state == 7 else 0))
 
 
@@ -913,7 +936,7 @@ CASES += [
 ]
 CASES += [(f"timeout-in-disc-state-{state}", ON_DATA, timeout_in_state(state, *rest))
           for state, *rest in ((2, 0, 0, False), (3, 0, 0, True), (4, 3, 0, True), (5, 3, 0, True), (6, 3, 0, True),
-                               (7, 4, 4, True))]
+                               (7, 0x5A, 0x5A, True))]
 
 
 def figures(b):

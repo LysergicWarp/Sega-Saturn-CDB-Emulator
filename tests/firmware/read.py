@@ -109,7 +109,7 @@ def startup(b):
     require(b.bd.peek32(0x09000068) == 0x41000096 and b.bd.peek32(0x0900006C) == 0x01004E20, "both tracks in the TOC")
 
 
-def read_start(b, target, mode, first=0, sent=-1, interval=0x411A, kind=2):
+def read_start(b, target, mode, first=0, sent=-1, interval=0x411A, speed=2):
     """The staged read goes out from frame sent, the one before the target by default. The drive
     reports reading at frame first, task 6 starts delivery with the mode, two pulses the interval
     apart lock the decoder and the sector of frame first arrives. Without an interval it ends where
@@ -119,7 +119,7 @@ def read_start(b, target, mode, first=0, sent=-1, interval=0x411A, kind=2):
         sent = target - 1
     first = first or sent
     require(bd.peek8(0x0F0002A5) == 4, "read staged")
-    b.sends(drive_command(0x06, sent >> 16, sent >> 8 & 0xFF, sent & 0xFF, kind=kind), PAUSED, f"read from {sent}")
+    b.sends(drive_command(0x06, sent >> 16, sent >> 8 & 0xFF, sent & 0xFF, speed=speed), PAUSED, f"read from {sent}")
     b.frame(data(0x36, first))
     require(bd.peek8(0x0F0002A5) == 12 and bd.peek32(0x0F0002B8) == target and b.state() == 1,
             "drive state 12, task 5 waits for pulses")
@@ -151,7 +151,7 @@ def open_gate(b):
     require(bd.peek16(0x0F000786) == 0x0002 and bd.peek8(0x0F000788) == 0xFF and bd.peek8(0x0F0007B0) == 0
             and bd.peek8(0x0F000690) == 0xFF and bd.peek8(0x0F000470) == 0, "result 2, gate open, device disconnected")
     require(bd.peek16(0x0F000350) == 0 and b.state() == 0, "sectors released, read stopped")
-    b.sends(drive_command(0x09, 0, 0, 0x96, kind=2), PAUSED, "seek back to 150")
+    b.sends(drive_command(0x09, 0, 0, 0x96, speed=2), PAUSED, "seek back to 150")
     b.frame(PAUSED)
     b.frame(PAUSED)
     require(bd.peek8(0x0F0002A5) == 5, "paused at 150")
@@ -402,9 +402,9 @@ def attempts_exhausted(b):
     b.posted_beside(STREAM, [0x06050002], "read error")
     require(b.state() == 0 and bd.peek8(0x0F0002A7) & 8 and bd.peek8(0x0F0002A5) == 10,
             "read error, pause in drive state 10")
-    b.sends(drive_command(0x08, kind=2), PAUSED, "pause")
+    b.sends(drive_command(0x08, speed=2), PAUSED, "pause")
     b.frame(data(0x46, 1002))
-    require(b.status_byte() == 9, "status 9")
+    require(b.host(0x0000) == [0x09FF, 0xFFFF, 0xFFFF, 0xFFFF], "00 answers status 9")
 
 
 # Errors the decoder reports, with 04's settings.
@@ -557,7 +557,7 @@ def pulse_single_speed(b):
     settings(b, 0x10, 0xFFFF)
     startup(b)
     play(b, 1000, 3)
-    read_start(b, 1000, 0, interval=0, kind=1)
+    read_start(b, 1000, 0, interval=0, speed=1)
     b.pulse(0x1000)
     require(bd.peek8(0x0F0006DC) == 1 and bd.peek32(0x0F0006E4) == 0x8235 and bd.peek8(0x0F0006DF) == 28,
             "interval and tolerance")

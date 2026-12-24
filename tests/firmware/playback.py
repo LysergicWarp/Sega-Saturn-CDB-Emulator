@@ -245,7 +245,7 @@ def play_data_track(b):
     startup(b)
     b.host(0x1080, 40000, 0x0080, 150)
     b.posted([0x06810004], "play frames")
-    sends(b, drive_command(0x06, 0, 0x9C, 0x3F, kind=2), "read from 39999, as data")
+    sends(b, drive_command(0x06, 0, 0x9C, 0x3F, speed=2), "read from 39999, as data")
     b.frame(qpos(0x36, 0x41, 3, 1, 40000, 40000))
     require(bd.peek8(0x0F0002A5) == 12 and bd.peek8(0x0F0002A7) & 0x40 and bd.peek32(0x0F0002AC) == 0x80000000 | 40000
             and bd.peek32(0x0F0002B8) == 40000, "drive state 12, sectors from 40000 on asked of task 5")
@@ -331,7 +331,7 @@ def seek_track(b):
     b.host(0x1100, 0x0301)
     b.posted([0x06810006], "seek to a track")
     require(bd.peek32(0x0F0002A0) == 0x01000301, "the target a track and an index")
-    sends(b, drive_command(0x09, 0, 0x9C, 0x40, kind=2), "seek to 40000")
+    sends(b, drive_command(0x09, 0, 0x9C, 0x40, speed=2), "seek to 40000")
     b.frame(qpos(0x46, 0x41, 3, 1, 40000, 40000))
     require(bd.peek8(0x0F0002A5) == 11, "settled")
     b.frame(qpos(0x46, 0x41, 3, 1, 40000, 40000))
@@ -351,7 +351,7 @@ def stop(b):
     b.host(0x1100)
     b.posted([0x06810009], "stop")
     require(state(b) == (9, 2) and b.bd.peek32(0x0F0002A0) == 0, "stopped, host status 2")
-    sends(b, drive_command(0x04, kind=0), "stop, byte 10 staged as 0")
+    sends(b, drive_command(0x04, speed=0), "stop, byte 10 staged as 0")
     b.frame(audio(0x12, 150))
     require(state(b) == (9, 2), "reports ignored in drive state 9")
 

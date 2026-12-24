@@ -85,7 +85,8 @@ def end(b, count):
 
 def lengths(b, get, put):
     """60: the get and put sector lengths, ff keeps one."""
-    require(b.host(0x6000 | get, put << 8)[0] >> 8 == b.status_byte(), "60 answered")
+    s = b.status_byte()
+    require(b.host(0x6000 | get, put << 8)[0] >> 8 == s, "60 answered")
     b.posted([], "60 posts nothing")
 
 

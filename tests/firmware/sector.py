@@ -422,7 +422,7 @@ add("pool-return-ff-ignored", POOL_RETURN, 5, lambda b: set_registers(b.bd, r1=0
 # connections first, and what is left at an address.
 CONNECTIONS = [
     ("connect-device-and-filter", CONNECTION_PAIR, 0x80, 3, None, {0x0F000690: 3, 0x0F0005AC: 0x80}),
-    ("connect-filter-true-output-and-partition", CONNECTION_PAIR, 0x43, 0xA3, None, {0x0F0005AE: 0xA3, 0x0F0005AF: 0xFF}),
+    ("connect-filter-true-output-and-partition", CONNECTION_PAIR, 0x43, 0xA7, None, {0x0F0005AE: 0xA7, 0x0F0005AF: 0xFF}),
     ("clear-filter-false-output", CONNECTION_CLEAR, 0x63, 0, (0x0F0005AF, 0x04, 0x63), {0x0F0005AF: 0xFF, 0x0F0005B0: 0xFF}),
 ]
 CONNECTIONS += [(f"connect-destination-{end:02x}", CONNECTION_SET, 0x63, end, None, {0x0F0005AF: kept})
@@ -469,7 +469,7 @@ REPORTS = [
     ("report-third-retry-gives-up", 0x21, 0xB4, 2, 0x0000, SEEK_TARGET, SEEK_GIVEN_UP),
     ("report-status-1", 0x21, 0x14, 0, 0x1234, SEEK_TARGET, REPORT_ERROR),
     ("report-status-5-ignored", 0x21, 0x54, 0, 0x1234, SEEK_TARGET, RETURN),
-    ("report-state-13-ignored", 0x13, 0xB4, 0, 0x1234, SEEK_TARGET, RETURN),
+    ("report-state-19-ignored", 19, 0xB4, 0, 0x1234, SEEK_TARGET, RETURN),
     ("report-state-4-table", 0x04, 0xB4, 0, 0x1234, SEEK_TARGET, STATE_4),
 ]
 
