@@ -1,0 +1,32 @@
+{
+ "cases": {
+  "set-sector-length": {"exitPc": "00001be6", "instructions": 1434, "interrupts": {"IRQ6": 6}, "traps": 0, "hostWords": 0, "responses": ["00ffffffffffffff", "00ffffffffffffff", "00ffffffffffffff", "00ffffffffffffff", "ffffffffffffffff", "ffffffffffffffff"]},
+  "put-into-filter": {"exitPc": "00001be6", "instructions": 2800, "interrupts": {"IRQ6": 3, "DEI1": 3}, "traps": 14, "hostWords": 0, "responses": ["00ffffffffffffff", "40ffffffffffffff", "00000dc800000000"]},
+  "get-keeps-sectors": {"exitPc": "00001be6", "instructions": 5741, "interrupts": {"IRQ6": 6, "DEI1": 6}, "traps": 30, "hostWords": 3072, "responses": ["40ffffffffffffff", "00000c0000000000", "40ffffffffffffff", "00000c0000000000", "40ffffffffffffff", "0000000000000000"]},
+  "get-and-delete": {"exitPc": "00001be6", "instructions": 4765, "interrupts": {"IRQ6": 4, "DEI1": 6}, "traps": 26, "hostWords": 2048, "responses": ["40ffffffffffffff", "0000100000000000", "40ffffffffffffff", "0000080000000000"]},
+  "delete": {"exitPc": "00001be6", "instructions": 6682, "interrupts": {"IRQ6": 6, "DEI1": 4}, "traps": 34, "hostWords": 0, "responses": ["40ffffffffffffff", "00000c0000000000", "40ffffffffffffff", "00ffffffffffffff", "00ffffff00000000", "00ffffffffffffff"]},
+  "get-request-checks": {"exitPc": "00001be6", "instructions": 7514, "interrupts": {"IRQ6": 13, "DEI1": 3}, "traps": 30, "hostWords": 0, "responses": ["40ffffffffffffff", "00000c0000000000", "ffffffffffffffff", "80ffffffffffffff", "80ffffffffffffff", "80ffffffffffffff", "80ffffffffffffff", "80ffffffffffffff", "80ffffffffffffff", "40ffffffffffffff", "0000000000000000", "40ffffffffffffff", "0000000000000000"]},
+  "delete-request-checks": {"exitPc": "00001be6", "instructions": 2545, "interrupts": {"IRQ6": 5, "DEI1": 1}, "traps": 10, "hostWords": 0, "responses": ["40ffffffffffffff", "0000040000000000", "ffffffffffffffff", "80ffffffffffffff", "80ffffffffffffff"]},
+  "put-request-checks": {"exitPc": "00001be6", "instructions": 787, "interrupts": {"IRQ6": 3}, "traps": 0, "hostWords": 0, "responses": ["ffffffffffffffff", "80ffffffffffffff", "80ffffffffffffff"]},
+  "put-fills-buffer": {"exitPc": "00001be6", "instructions": 62325, "interrupts": {"IRQ6": 5}, "traps": 418, "hostWords": 0, "responses": ["40ffffffffffffff", "0000000000000000", "80ffffffffffffff", "40ffffffffffffff", "0000000000000000"]},
+  "busy-waits": {"exitPc": "00001be6", "instructions": 5289, "interrupts": {"IRQ6": 12, "DEI1": 2}, "traps": 16, "hostWords": 0, "responses": ["40ffffffffffffff", "0000080000000000", "80ffffffffffffff", "80ffffffffffffff", "80ffffffffffffff", "80ffffffffffffff", "80ffffffffffffff", "80ffffffffffffff", "80ffffffffffffff", "80ffffffffffffff", "80ffffffffffffff", "00ffffffffffffff"]},
+  "request-not-taken-waits": {"exitPc": "00001be6", "instructions": 2650, "interrupts": {"IRQ6": 5, "DEI1": 1}, "traps": 10, "hostWords": 0, "responses": ["40ffffffffffffff", "0000040000000000", "80ffffffffffffff", "80ffffffffffffff", "80ffffffffffffff"]},
+  "put-without-slots": {"exitPc": "00001be6", "instructions": 1027, "interrupts": {"IRQ6": 2}, "traps": 4, "hostWords": 0, "responses": ["00ffffff00000000"]},
+  "task12-other-message": {"exitPc": "00006998", "instructions": 19, "interrupts": {}, "traps": 0, "hostWords": 0, "responses": []},
+  "dispatch-65": {"exitPc": "00001be6", "instructions": 266, "interrupts": {"IRQ6": 1}, "traps": 0, "hostWords": 0, "responses": ["80ffffffffffffff"]},
+  "dispatch-66": {"exitPc": "00001be6", "instructions": 266, "interrupts": {"IRQ6": 1}, "traps": 0, "hostWords": 0, "responses": ["80ffffffffffffff"]},
+  "dispatch-67": {"exitPc": "00001be6", "instructions": 211, "interrupts": {"IRQ6": 1}, "traps": 0, "hostWords": 0, "responses": ["0000000000000000"]},
+  "dispatch-70": {"exitPc": "00001be6", "instructions": 259, "interrupts": {"IRQ6": 1}, "traps": 0, "hostWords": 0, "responses": ["ffffffffffffffff"]},
+  "dispatch-71": {"exitPc": "00001be6", "instructions": 251, "interrupts": {"IRQ6": 1}, "traps": 0, "hostWords": 0, "responses": ["ffffffffffffffff"]},
+  "dispatch-72": {"exitPc": "00001be6", "instructions": 245, "interrupts": {"IRQ6": 1}, "traps": 0, "hostWords": 0, "responses": ["ffffffffffffffff"]},
+  "dispatch-73": {"exitPc": "00001be6", "instructions": 262, "interrupts": {"IRQ6": 1}, "traps": 0, "hostWords": 0, "responses": ["ffffffffffffffff"]},
+  "dispatch-74": {"exitPc": "00001be6", "instructions": 251, "interrupts": {"IRQ6": 1}, "traps": 0, "hostWords": 0, "responses": ["ffffffffffffffff"]},
+  "dispatch-75": {"exitPc": "00001be6", "instructions": 414, "interrupts": {"IRQ6": 1}, "traps": 2, "hostWords": 0, "responses": ["00ffffffffffffff"]},
+  "dispatch-reject-68": {"exitPc": "00001be6", "instructions": 220, "interrupts": {"IRQ6": 1}, "traps": 0, "hostWords": 0, "responses": ["ffffffffffffffff"]},
+  "dispatch-reject-76": {"exitPc": "00001be6", "instructions": 220, "interrupts": {"IRQ6": 1}, "traps": 0, "hostWords": 0, "responses": ["ffffffffffffffff"]}
+ },
+ "totals": {
+  "distinctPcs": 727,
+  "unvisitedPcs": ["00004f9c", "00004f9e", "00004fa0", "00004fa2", "00006da8", "00006daa", "000076fe", "00007700", "00007702", "00007704", "00007706"]
+ }
+}

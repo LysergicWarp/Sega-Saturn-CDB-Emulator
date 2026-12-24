@@ -5,8 +5,9 @@ device registers to the areas: they are watched, so a case can count and order a
 them, and a test fails a case whose run wrote a register outside them.
 
 The allowances come in layers, each adding to the one before it: the tasks' setup first, then the
-host's commands, disc authentication, the drive, playback, reads, data transfer and sector data. The
-message services' layer adds to the commands' alone. A test names the layer it runs on.
+host's commands, group E, the disc check, the drive, playback, reads, data transfer, sector data, the
+file system and the buffer. The sector correction's layer adds to sector data's and the message
+services' to the commands' alone. A test names the layer it runs on.
 """
 from cdblock import binding
 
@@ -40,7 +41,7 @@ LAYERS = [
       (0x05FFFF86, 0x05FFFF88), (0x09000000, 0x09000204), (0x09000210, 0x09000230), (0x05FFFEC2, 0x05FFFEC3),
       (0x05FFFF23, 0x05FFFF25), (0x0A000010, 0x0A000018)]),
     # The lock services. ITU4's TIER, TSR and GRA.
-    ("auth", ("auth", "sector"), areas.ranges("locks"),
+    ("group_e", ("group_e", "sector"), areas.ranges("locks"),
      [(0x0907ADD0, 0x0907ADD3), (0x05FFFF34, 0x05FFFF36), (0x05FFFF38, 0x05FFFF3A)]),
     # The header parser, the loaders and the payload decoder. The scramble buffer and frames, the
     # bit counter, the disc extension's buffer and the expansion area.
@@ -62,6 +63,10 @@ LAYERS = [
     # SAR1, DAR1 and TCR1.
     ("transfer", ("transfer",), [], [(0x05FFFF50, 0x05FFFF58), (0x05FFFF5A, 0x05FFFF5C)]),
     ("sectordata", ("sectordata",), [], []),
+    # The file system, the buffer commands and task 1's sector correction: code alone.
+    ("filesystem", ("filesystem",), [], []),
+    ("buffer", ("buffer",), [], []),
+    ("correction", ("correction",), [], [], "sectordata"),
     # The lock services, the diagnostic trap's entry and the test's task code, which writes the
     # words that lead to it.
     ("messages", ("messages",), areas.ranges("locks") + [(0x1BF8, 0x1BFE), TASK_CODE], [TASK_WORDS], "commands"),

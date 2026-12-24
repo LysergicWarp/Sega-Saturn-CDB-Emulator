@@ -29,7 +29,7 @@ from .checks import STOPS as SETUP_STOPS
 from .checks import TASK_CODE, TASK_WORDS
 from .common import EmulatorError, Suite
 from .pins import Pins
-from .state import CURRENT, poke32, record
+from .state import CURRENT, idle_board, poke32, record
 
 # Task 6's message dispatch, beside the setup's stops less task 8's entry and the reply's resume.
 STOPS = (set(SETUP_STOPS) - {0xA010, 0x116C}) | {IDLE, 0x2798}
@@ -455,7 +455,7 @@ def same_ram(a, b, rom, where):
 
 class MessagesBench(Bench):
     def __init__(self, image):
-        super().__init__(image, "messages", STOPS)
+        super().__init__(idle_board(image), "messages", STOPS)
         self.address_error = self.bd.peek32(4 * ADDRESS_ERROR)
         self.marks, self.seen, self.walk, self.fault = set(), [], [], None
 
