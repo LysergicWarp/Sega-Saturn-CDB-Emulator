@@ -123,6 +123,18 @@ const char *DiscDrive::invalid(const std::vector<Track> &list, uint32_t end)
     return nullptr;
 }
 
+const char *DiscDrive::invalid_sector(size_t size)
+{
+    return size == raw_sector ? nullptr : "a raw sector is 2352 bytes";
+}
+
+const char *DiscDrive::invalid_range(uint32_t frame_address, uint32_t count)
+{
+    if (count == 0 || frame_address > last_frame_address || count > last_frame_address + 1 - frame_address)
+        return "the frame addresses lie from 0 to 449999, at least one";
+    return nullptr;
+}
+
 void DiscDrive::identify(StateIo &io) const
 {
     io.same(uint32_t(Kind::Disc), "another drive");

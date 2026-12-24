@@ -217,6 +217,10 @@ class DiscDrive final : public Drive
     static const char *invalid(const DiscDriveConfig &config);
     // Why the disc cannot have these tracks and lead-out, or null.
     static const char *invalid(const std::vector<Track> &tracks, uint32_t lead_out);
+    // Why size bytes are not a raw sector, or null.
+    static const char *invalid_sector(size_t size);
+    // Why the disc has no count frames from frame_address on, or null.
+    static const char *invalid_range(uint32_t frame_address, uint32_t count);
 
     DiscDrive(const DiscDriveConfig &settings, uint64_t now) : config(settings)
     {
@@ -268,8 +272,8 @@ class DiscDrive final : public Drive
     // Puts the disc in or takes it out, through an open tray. Taking it out clears its tracks,
     // sectors, subcode and sector states. The providers stay with the drive.
     void set_disc(bool in);
-    // A raw sector of 2352 bytes read at frame_address, in place of one with only a mode 1 header,
-    // or of an audio sector's silence.
+    // A raw sector of 2352 bytes, the size invalid_sector() accepts, read at frame_address, in place
+    // of one with only a mode 1 header, or of an audio sector's silence.
     void write_sector(uint32_t frame_address, std::vector<uint8_t> raw)
     {
         sectors[frame_address] = std::move(raw);
@@ -287,7 +291,7 @@ class DiscDrive final : public Drive
         lead_out = end;
     }
     // count frames from frame_address on hold state, an unreadable sector with decoder status
-    // status. A later call wins where they overlap.
+    // status. The range is one invalid_range() accepts. A later call wins where they overlap.
     void set_sectors(uint32_t frame_address, uint32_t count, Sector state, uint16_t status)
     {
         spans.push_back({frame_address, frame_address + count, state, status});
