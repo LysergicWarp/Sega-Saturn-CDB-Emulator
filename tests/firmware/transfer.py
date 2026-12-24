@@ -11,31 +11,12 @@ data layer.
 - Pinned: where each case ends, its instructions from idle, the words moved to the host and taken
   from the FIFO and the responses, and the area's instructions the cases reach.
 """
-from cdblock.host import RunError
-
-from . import areas
-from .bench import CHCR1, IDLE, SAR1, TCR1, Bench, Failure, bcd, require
+from .bench import (CHCR1, HIRQ, IDLE, SAR1, TCR1, Bench, hex_words, msf, partition, point, pool, qpos, require, run_test,
+                    slot)
 from .checks import STOPS as SETUP_STOPS
-from .common import EmulatorError, Suite
-from .pins import Pins
 
 # The message post's two diagnostic ends, beside the setup's stops.
 STOPS = (set(SETUP_STOPS) - {0xA010}) | {IDLE, 0x1210, 0x1218}
-TRANSFER = areas.ranges("transfer")
-
-
-def msf(frame):
-    return bcd(frame // 4500), bcd(frame % 4500 // 75), bcd(frame % 75)
-
-
-def qpos(status, control, track, index, fad, start):
-    r, a = msf(abs(fad - start)), msf(fad)
-    return [status, control, bcd(track), bcd(index), *r, 0, *a]
-
-
-def point(control, p, frame):
-    return [0x04, control, 0, p, 0, 0, 0, 0, *msf(frame)]
-
 
 # The disc the drive's reports describe: audio tracks 1 and 2 from frames 150 and 20000, data track 3 from 40000,
 # lead-out 60000, one session.
@@ -43,33 +24,6 @@ PAUSED = qpos(0x46, 0x01, 1, 1, 150, 150)
 LEAD_IN = [point(0x01, 0x01, 150), point(0x01, 0x02, 20000), point(0x41, 0x03, 40000),
            [0x04, 0x01, 0, 0xA0, 0, 0, 0, 0, 0x01, 0x00, 0x00], [0x04, 0x41, 0, 0xA1, 0, 0, 0, 0, 0x03, 0x00, 0x00],
            point(0x41, 0xA2, 60000)]
-
-
-def startup(b):
-    """The first report stages command 03 (read TOC), lead-in reports fill the TOC, the seek to
-    frame 150 settles and the drive pauses there."""
-    bd = b.bd
-    b.frame(PAUSED)
-    require(bd.peek8(0x0F0002A5) == 21 and bd.peek8(0x0F0002C4) == 0x03, "command 03 staged")
-    b.frame(PAUSED)
-    for report in LEAD_IN:
-        b.frame(report)
-    for _ in range(3):
-        b.frame(PAUSED)
-    require(bd.peek8(0x0F0002A5) == 5 and bd.peek8(0x0F00028A) == 1, "paused after startup")
-    b.posted([0x07060001], "task 7 told the seek settled")
-    b.clear_device()
-
-
-def status_byte(b):
-    """The status byte as 0x91a8 builds it: 0 while a command waits for its reply, 9 after a read
-    error, otherwise byte 0 of the last status buffer."""
-    bd = b.bd
-    if bd.peek8(0x0F0002A6) & 0x28:
-        return 0
-    if bd.peek8(0x0F0002A7) & 8:
-        return 9
-    return bd.peek8(0x0F000274 if bd.peek8(0x0F00027C) else 0x0F00026C)
 
 
 def answer(status, count):
@@ -82,29 +36,6 @@ def state(b, owner, left, slot_, status, words):
     bd = b.bd
     return (bd.peek8(0x0F000256) == owner and bd.peek8(0x0F000257) == left and bd.peek8(0x0F000258) == slot_
             and bd.peek8(0x0F00025A) == status and bd.peek32(0x0F000248) == words)
-
-
-def slot(n):
-    return 0x09000230 + 0x930 * n
-
-
-def pool(b, n):
-    """The next n slots of the free pool."""
-    slots, p = [], b.bd.peek8(0x0F000348)
-    for _ in range(n):
-        slots.append(p)
-        p = b.bd.peek8(0x0F000354 + p)
-    return slots
-
-
-def partition(b, p):
-    """Partition p's slots in link order."""
-    bd = b.bd
-    slots, n = [], bd.peek8(0x0F000600 + 6 * p)
-    for _ in range(bd.peek8(0x0F000602 + 6 * p)):
-        slots.append(n)
-        n = bd.peek8(0x0F000354 + n)
-    return slots
 
 
 def whole(frame, mode, submode=0):
@@ -128,44 +59,43 @@ def low_byte(b, address):
     return b.last_written(address) & 0xFF
 
 
-# Sector transfers through task 12. 64 opens a put through filter f and 61 a get from partition p.
-# Both answer with the transfer request bit and post 0c8100cc to task 12, which takes the transfer
-# lock and starts the transfer. 06's end message 0c030001 lets task 12 finish it, free the lock and
-# write 0x80 to 0x0a00001e.
+# Sector transfers through task 12. 64 opens a put through filter f, 61 a get from partition p and 63
+# a get that deletes. Each answers with the transfer request bit and posts 0c8100cc to task 12, which
+# takes the transfer lock and starts the transfer. 06's end message 0c030001 lets task 12 finish it,
+# free the lock and write 0x80 to 0x0a00001e.
 
-def open_transfer(b, cr1, cr2, cr3, cr4):
-    s = status_byte(b)
-    w = b.command(cr1, cr2, cr3, cr4)
+def open_transfer(b, cr1, cr2, cr3, cr4, at=IDLE):
+    s = b.status_byte()
+    w = b.host(cr1, cr2, cr3, cr4, at)
     require(w[0] >> 8 == s | 0x40, "transfer request in the status")
     b.posted([0x0C810000 | cr1 >> 8], "request to task 12")
-    require(b.exit == IDLE and b.bd.peek8(0x0F000256) == 0x0C and b.bd.peek8(0x0F00025B) == 1,
-            "task 12 owns the transfer")
+    require(b.bd.peek8(0x0F000256) == 0x0C and b.lock_owner(3) == 0x0C and b.bd.peek8(0x0F00025B) == 1,
+            "task 12 owns the transfer and the lock")
 
 
 def end(b, count):
-    s = status_byte(b)
-    w = b.command(0x0600)
-    require(w == answer(s, count), f"06 answers {count:08x}")
+    s = b.status_byte()
+    require(b.host(0x0600) == answer(s, count), f"06 answers {count:08x}")
     b.posted([0x0C030001], "end of transfer to task 12")
     bd = b.bd
-    require(b.exit == IDLE and bd.peek8(0x0F000724) == 0 and bd.peek8(0x0F000725) == 0xFF
-            and bd.peek8(b.record(3) + 2) == 0 and bd.peek8(0x0F000256) == 0, "task 12 done, lock free")
-    h = b.written(0x0A00001E)
-    require(h and h[-1] == 0x80, "0x80 to 0x0a00001e")
+    require(bd.peek8(0x0F000724) == 0 and bd.peek8(0x0F000725) == 0xFF and b.lock_owner(3) == 0
+            and bd.peek8(0x0F000256) == 0, "task 12 done, lock free")
+    require(b.written(HIRQ)[-1:] == [0x80], "0x80 to 0x0a00001e")
 
 
 def lengths(b, get, put):
     """60: the get and put sector lengths, ff keeps one."""
-    s = status_byte(b)
-    require(b.command(0x6000 | get, put << 8)[0] >> 8 == s and b.exit == IDLE, "60 answered")
+    s = b.status_byte()
+    require(b.host(0x6000 | get, put << 8)[0] >> 8 == s, "60 answered")
     b.posted([], "60 posts nothing")
 
 
 def erase(b, p, position, count):
     """62 answers from the cached response, without the transfer request bit."""
-    s = status_byte(b)
-    require(b.command(0x6200, position, p << 8, count)[0] >> 8 == s and b.exit == IDLE, "62 answered")
+    s = b.status_byte()
+    require(b.host(0x6200, position, p << 8, count)[0] >> 8 == s, "62 answered")
     b.posted([0x0C810062], "delete to task 12")
+    require(b.written(HIRQ)[-1:] == [0x80], "0x80 to 0x0a00001e")
 
 
 def put(b, f, sectors):
@@ -187,8 +117,8 @@ def toc_transfer_complete(b):
     0x09000068, as type 0. DEI1 finds no sectors left, 06 answers 0xcc words and posts 06030001,
     and task 6 frees the lock."""
     bd = b.bd
-    startup(b)
-    s = status_byte(b)
+    b.start_drive(PAUSED, LEAD_IN)
+    s = b.status_byte()
     w = b.command(0x0200)
     require(w == [(s | 0x40) << 8, 0x00CC, 0, 0], "TOC size, transfer request")
     b.posted([0x0681000D], "TOC request")
@@ -202,7 +132,7 @@ def toc_transfer_complete(b):
     require(low_byte(b, 0x0A000002) == 8 and state(b, 6, 0, 0xFF, 0, 0xCC) and bd.peek16(CHCR1) == 0x1258,
             "DEI1: 8 to 0x0a000002, DE, TE and IE cleared")
     w = b.command(0x0600)
-    require(w == answer(status_byte(b), 0xCC), "06 answers 0xcc words")
+    require(w == answer(b.status_byte(), 0xCC), "06 answers 0xcc words")
     b.posted([0x06030001], "end of transfer to task 6")
     require(bd.peek8(b.record(3) + 2) == 0 and bd.peek16(CHCR1) == 0x1258 and low_byte(b, 0x0A000002) == 8
             and bd.peek8(0x0F000256) == 0 and bd.peek8(0x0F00025B) == 0 and b.exit == IDLE,
@@ -212,19 +142,19 @@ def toc_transfer_complete(b):
 def toc_transfer_partial(b):
     """The host takes 0x40 words, then sends 06: TCR1 keeps 0x8c and the answer is 0x40 words."""
     bd = b.bd
-    startup(b)
+    b.start_drive(PAUSED, LEAD_IN)
     b.command(0x0200)
     b.dma_words(0x40)
     require(bd.peek16(TCR1) == 0x8C and bd.peek32(SAR1) == 0x09000068 + 0x80, "0x40 words taken")
     w = b.command(0x0600)
-    require(w == answer(status_byte(b), 0x40), "06 answers 0x40 words")
+    require(w == answer(b.status_byte(), 0x40), "06 answers 0x40 words")
     b.posted([0x0681000D, 0x06030001], "TOC request, end of transfer")
     require(bd.peek8(b.record(3) + 2) == 0 and b.exit == IDLE, "lock free")
 
 
 def subcode_q_transfer_complete(b):
     """20 type 0: the Q record's 5 words, then 06 answers 5."""
-    startup(b)
+    b.start_drive(PAUSED, LEAD_IN)
     q = 0x09000226 if b.bd.peek8(0x0F000288) else 0x0900021A
     b.command(0x2000)
     require(b.channel(q, 0x0A000000, 5, 0x125D), "Q record armed")
@@ -232,7 +162,7 @@ def subcode_q_transfer_complete(b):
     b.dma_end()
     require(b.host_words == record, "the Q record to the host")
     w = b.command(0x0600)
-    require(w == answer(status_byte(b), 5), "06 answers 5 words")
+    require(w == answer(b.status_byte(), 5), "06 answers 5 words")
     b.posted([0x0681000C, 0x06030001], "Q request, end of transfer")
 
 
@@ -240,7 +170,7 @@ def end_without_transfer(b):
     """06 at reset idle with no transfer owner: the channel is switched off again, the answer is
     ffffff and nothing is posted."""
     w = b.command(0x0600)
-    require(w == answer(status_byte(b), 0xFFFFFF), "06 answers ffffff")
+    require(w == answer(b.status_byte(), 0xFFFFFF), "06 answers ffffff")
     require(not b.posts and b.bd.peek16(CHCR1) == 0x1258 and b.exit == IDLE, "no message, channel off")
 
 
@@ -429,10 +359,7 @@ def get_start_without_sector(b):
     bd = b.bd
     put(b, 3, [words(0x1000)])
     chcr = bd.peek16(CHCR1)
-    b.clear_device()
-    b.command_interrupted = bd.cpu()
-    bd.host_command([0x6100, 0, 0x0300, 1])
-    b.run(extra={0x699A})
+    b.send(0x6100, 0, 0x0300, 1, {0x699A})
     require(b.exit == 0x699A and bd.cpu().r[11] == 0x0C810061, "task 12 woken with 61's request")
     bd.poke(0x0F000612, b"\xff\xff\x00")
     b.run(from_stop=True)
@@ -463,38 +390,11 @@ CASES = [
 ]
 
 
-def run_rom(revision, context):
-    suite = Suite(f"transfer-{revision}")
-    if revision not in context.dumps.roms:
-        suite.skip(f"every case: needs {revision}.bin")
-        return suite
-    image = context.dumps.rom(revision)
-    pins = Pins(suite, context.write_pins)
-    covered = set()
-    for name, body in CASES:
-        case = suite.case(name)
-        case.info["start"] = "reset, a record changed on the way" if body is get_start_without_sector else "reset"
-        try:
-            b = Bench(image, "sectordata", STOPS)
-        except (RunError, EmulatorError) as error:
-            case.check(False, f"failed: {error}")
-            continue
-        try:
-            body(b)
-        except (Failure, RunError, EmulatorError) as error:
-            case.check(False, f"failed: {error}")
-        stray = b.stray_writes()
-        case.check(not stray, f"a device register written outside the layer's: {stray[:4]}")
-        covered.update(b.bd.coverage(0, 0x10000))
-        pins.case(case, exitPc=f"{b.exit:08x}", instructions=b.bd.instructions - b.start, hostWords=len(b.host_words),
-                  portWords=b.port_taken(), responses=["".join(f"{w:04x}" for w in r) for r in b.responses])
-        b.close()
-    transfer_pcs = areas.pcs(TRANSFER)
-    pins.total("distinctPcs", len(covered & transfer_pcs))
-    pins.total("unvisitedPcs", [f"{p:08x}" for p in sorted(transfer_pcs - covered)])
-    pins.close()
-    return suite
+def figures(b):
+    return dict(hostWords=len(b.host_words), portWords=b.port_taken(), responses=[hex_words(r) for r in b.responses])
 
 
 def run(context):
-    return [run_rom(revision, context) for revision in areas.REVISIONS]
+    cases = [(name, "reset, a record changed on the way" if body is get_start_without_sector else "reset", body)
+             for name, body in CASES]
+    return run_test(context, "transfer", cases, lambda board: Bench(board, "sectordata", STOPS), figures)

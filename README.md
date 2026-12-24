@@ -1356,7 +1356,7 @@ has that name, as on Windows.
   image whose header names a disc extension and `--disc` on the command line, there also with an
   image that carries the bootstrap example as its extension.
 
-Thirteen more run one area of the firmware's code each, with the events given by the test one at
+Nineteen more run one area of the firmware's code each, with the events given by the test one at
 a time. A run is allowed its area's code, and the memory and the device registers that code writes,
 and each case's end and instruction count are pinned, with the area's instructions the cases
 reach. Two are special cases: `startup` is held to its code alone, and `idle` has no area and
@@ -1367,8 +1367,8 @@ are left out: part of their code is at other addresses.
 - `startup`: reset to the first task, to the serial monitor with TEST grounded, read faults at
   each of the self-tests' loads, each mask of the startup card test, the ROM sum and the task
   record setup.
-- `idle`: reset to the idle loop, the state `messages`, `commands` and `transfer` start from: the
-  CPU's registers and the SHA-1 of the on-chip RAM and of the buffer RAM there.
+- `idle`: reset to the idle loop, the state `messages` and the tests from `commands` on start from:
+  the CPU's registers and the SHA-1 of the on-chip RAM and of the buffer RAM there.
 - `locks`: the lock services, `TRAPA 0x2a` and `TRAPA 0x27`: a lock taken, released, asked for
   while held and released to a waiting task, and a TRAPA through a vector table VBR points at.
 - `scheduler`: the selection from each ready chain, the requeue of the running task, the dispatch
@@ -1394,6 +1394,24 @@ are left out: part of their code is at other addresses.
 - `transfer`: the TOC through `02` and the Q record through `20` over DMA channel 1 with `06`
   ending the transfer, and sectors put with `64` and got with `61` at each sector length, with
   `62` deleting sectors under a transfer.
+- `group_e`: `E0`, `E1` and `E2` from the idle state and with the drive's status, the TOC and the
+  card's flags set, task 7's part of the disc check up to its sectors, its timeout, tasks 7 and 9's
+  dispatches, and the timer services on ITU4.
+- `sector`: a sector's delivery through the filters, the decoder queue, the slots of a partition,
+  their release, the free pool and the connections, and task 6's ring seek reports and message
+  dispatch, each routine entered on its own.
+- `sectordata`: the sector lengths `60` sets, `61` to `64` through task 12, the checks each makes on a
+  request, and the handlers groups 6 and 7 lead to.
+- `buffer`: groups 4 and 5 with `65` to `67`: the filters, the connections and the partitions set,
+  read and searched, sectors copied and moved, also with another command on the way, compared after
+  each step with a model of the buffer. One case, `52` during a move, stops before the firmware reads
+  past the buffer, where no device answers and the library ends the run ([checks](#checks)).
+- `playback`: `01` to `04`, `10` to `12` and `20` with the drive started from its reports: each
+  drive command, the drive states it goes through, and the gate that holds data commands back
+  while a transfer is open.
+- `read`: a data track read through sector pulses, DMA channel 0 and the decoder's status, with
+  `30` to `32`: the delivery gate, the approach, retries, the forms of mode 2, a full buffer and
+  sectors that arrive while task 1 corrects one.
 
 The run first names each dump that is missing or not the known one, then each test runs what the
 dumps there allow. The extension cases need the binutils `--extension` uses. Results go to
