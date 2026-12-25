@@ -49,8 +49,7 @@ from .firmware.common import Dumps
 REPOSITORY = pathlib.Path(__file__).resolve().parents[1]
 EXAMPLES = REPOSITORY / "examples"
 REPEATS = 16
-# Far above what two timings of one library differ by, so only a major slowdown shows.
-SLOWER = 25
+SLOWER = 5
 # The calls that run the SH-1, pass the clock or move the host's words. The others read or set the
 # board's state, and cost more in the binding than in the library.
 RUNNING = ("cdblock_run", "cdblock_run_from_stop", "cdblock_run_cycles", "cdblock_step", "cdblock_clock_advance",
@@ -281,7 +280,7 @@ def measure(run, inputs, libraries, repeats):
 
 def report(name, figures):
     """Prints a run's line, the base's figures first in figures when there are two. Returns what to
-    say of a run much slower than the base's, or None."""
+    say of a run more than SLOWER percent slower than the base's, or None."""
     instructions, cycles, spent = figures[-1]
     line = f"{name:14} {instructions:12,} {cycles:12,}"
     if len(figures) == 1:

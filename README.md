@@ -1448,7 +1448,7 @@ make speed BASE=../main/build/libcdblock.so     # beside another build of it
 - A figure is the least of a run's 16 repeats, each on a new board in a new process, as what disturbs a
   repeat only adds time. A repeat that executes other instructions or passes other cycles than the
   one before it fails the run.
-- With `BASE` each repeat times both libraries, one after the other. A run more than 25% slower than
+- With `BASE` each repeat times both libraries, one after the other. A run more than 5% slower than
   the base's is named after the table, and does not fail. A base without one of the functions the
   Python binding declares is not compared.
 - Figures from two machines do not compare. On Windows two copies of one DLL can sit 20% apart in
@@ -1458,7 +1458,7 @@ make speed BASE=../main/build/libcdblock.so     # beside another build of it
 
 On a pull request the `speed` job in `.github/workflows/verification.yml` compares the change merged
 into its base with the base alone, both built and timed on the same runner. It has no dump, so only
-the loops run. The table is on the run's page, and each run more than 25% slower is a warning on the
+the loops run. The table is on the run's page, and each run more than 5% slower is a warning on the
 pull request's checks. A slowdown does not fail the job, and no other job or merge waits for it.
 
 ## Licence
