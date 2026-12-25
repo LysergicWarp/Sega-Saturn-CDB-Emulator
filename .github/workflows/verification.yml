@@ -15,7 +15,7 @@
 # workflow runs it under firmware-tests-main.
 #
 # A pull request has one more job beside the stages, speed, which compares the library's speed with
-# the base's and warns of a major shift. A shift does not fail it, and nothing waits for it.
+# the base's and warns of a major slowdown. A slowdown does not fail it, and nothing waits for it.
 
 name: verification
 
@@ -199,13 +199,13 @@ jobs:
           docker run --rm -v "$PWD:/src" -v "$RUNNER_TEMP/base:/base" --user "$(id -u):$(id -g)" cdblock-build \
             make -s speed BASE=/base/build/libcdblock.so | tee "$RUNNER_TEMP/speed.txt"
 
-      # The table on the run's page, and a warning on the pull request's checks for each run that
-      # shifted.
+      # The table on the run's page, and a warning on the pull request's checks for each run that got
+      # much slower.
       - name: Report
         if: ${{ !cancelled() && steps.speed.outcome != 'skipped' }}
         run: |
           { echo '```'; cat "$RUNNER_TEMP/speed.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          sed -n 's/^shifted: /::warning title=Speed::/p' "$RUNNER_TEMP/speed.txt"
+          sed -n 's/^slower: /::warning title=Speed::/p' "$RUNNER_TEMP/speed.txt"
 
   # The runner holds every dump in /dumps, laid out as dumps/README.md lists them. The build and
   # the tests run as tester, a user apart from the runner's own.

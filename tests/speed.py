@@ -23,11 +23,12 @@ what disturbs a repeat only adds time. Each repeat has a new process: timings wi
 closer than those of two, so repeats in one process would all carry what that process adds.
 
 --base names a second build of the library, such as the one a change starts from. Each repeat then
-times both, one after the other. A run whose time moved by more than SHIFT percent, up or down, gets
-a line of its own after the table, which starts with "shifted:". A base without one of the functions
+times both, one after the other. A run more than SLOWER percent slower than the base's gets a line of
+its own after the table, which starts with "slower:". A base without one of the functions
 cdblock/binding.py declares is not compared.
 
-Exits with 1 when a run fails and with 2 when there is no library to load. A shift is no failure.
+Exits with 1 when a run fails and with 2 when there is no library to load. A slower run is no
+failure.
 """
 import argparse
 import importlib.util
@@ -48,8 +49,8 @@ from .firmware.common import Dumps
 REPOSITORY = pathlib.Path(__file__).resolve().parents[1]
 EXAMPLES = REPOSITORY / "examples"
 REPEATS = 16
-# Far above what two timings of one library differ by, so only a major change shows.
-SHIFT = 25
+# Far above what two timings of one library differ by, so only a major slowdown shows.
+SLOWER = 25
 # The calls that run the SH-1, pass the clock or move the host's words. The others read or set the
 # board's state, and cost more in the binding than in the library.
 RUNNING = ("cdblock_run", "cdblock_run_from_stop", "cdblock_run_cycles", "cdblock_step", "cdblock_clock_advance",
@@ -280,7 +281,7 @@ def measure(run, inputs, libraries, repeats):
 
 def report(name, figures):
     """Prints a run's line, the base's figures first in figures when there are two. Returns what to
-    say of a shift against the base, or None."""
+    say of a run much slower than the base's, or None."""
     instructions, cycles, spent = figures[-1]
     line = f"{name:14} {instructions:12,} {cycles:12,}"
     if len(figures) == 1:
@@ -291,10 +292,9 @@ def report(name, figures):
     print(f"{line} {base[2]:9.2f} {spent:9.2f} {change:+7.1f}%", flush=True)
     if base[:2] != figures[1][:2]:
         print(f"{'':14} {base[0]:12,} {base[1]:12,} on the base's library", flush=True)
-    if abs(change) <= SHIFT:
+    if change <= SLOWER:
         return None
-    return (f"{name} takes {abs(change):.0f}% {'more' if change > 0 else 'less'} time for an instruction than on the "
-            f"base, {spent:.1f} ns against {base[2]:.1f}")
+    return f"{name} takes {change:.0f}% more time for an instruction than on the base, {spent:.1f} ns against {base[2]:.1f}"
 
 
 def main(argv=None):
@@ -324,7 +324,7 @@ def main(argv=None):
     roms = Dumps(args.dumps).roms
     columns = f"{'base ns':>9} {'ns':>9} {'change':>8}" if len(libraries) == 2 else f"{'ns':>9}"
     print(f"{'run':14} {'instructions':>12} {'cycles':>12} {columns}", flush=True)
-    failed, shifts = False, []
+    failed, slower = False, []
     for name in args.runs or RUNS:
         run, inputs = loop, LOOPS.get(name)
         if name in FIRMWARE:
@@ -338,12 +338,12 @@ def main(argv=None):
                 print(f"{name:14} skipped: {error}", flush=True)
                 continue
         try:
-            shifts.append(report(name, measure(run, inputs, libraries, args.repeats)))
+            slower.append(report(name, measure(run, inputs, libraries, args.repeats)))
         except (Failure, RunError, EmulatorError, BrokenProcessPool) as error:
             print(f"{name:14} failed: {error}", flush=True)
             failed = True
-    for shift in filter(None, shifts):
-        print(f"shifted: {shift}")
+    for what in filter(None, slower):
+        print(f"slower: {what}")
     return 1 if failed else 0
 
 
