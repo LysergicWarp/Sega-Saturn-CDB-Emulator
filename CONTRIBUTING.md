@@ -32,9 +32,8 @@ change and answers the review. [AGENTS.md](AGENTS.md) tells such a tool when to 
 
 ## Tests
 
-A pull request's checks run on GitHub on each push and pass before review, but for `speed`, which may
-fail. All but the MSVC build run in the `Dockerfile`'s image. A first pull request's checks run once
-a maintainer approves them.
+A pull request's checks run on GitHub on each push and pass before review. All but the MSVC build
+run in the `Dockerfile`'s image. A first pull request's checks run once a maintainer approves them.
 
 - `make test`, under the sanitizers.
 - `make format` changes nothing (clang-format 23).
@@ -43,8 +42,8 @@ a maintainer approves them.
 - The image's build of `libcdblock.so` and `cdblock.dll`, and of the tests against libc++.
 - The build of the library and the tests with MSVC, from a Developer PowerShell with the commands
   in the README's [Building](README.md#building).
-- `speed` times the library against the base's ([speed](README.md#speed)). It fails on a run that got
-  slower and blocks nothing. The pull request says what the time went to.
+- `speed` times the library against the base's ([speed](README.md#speed)) and warns of a run whose
+  time moved by more than 25%. The pull request says why it did.
 
 `make firmware-test` needs the dumps, so it runs on your machine, with the CDB105 dump in `dumps/`
 ([dumps/README.md](dumps/README.md)). The dumps are not in the repository and never go into it.
