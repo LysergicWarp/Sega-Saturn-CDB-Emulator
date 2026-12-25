@@ -1053,6 +1053,7 @@ see what happened, and so do the state functions.
 | `examples/` | Card extensions in SH-1 assembly and the scenarios that run them ([examples](examples/README.md)) |
 | `scripts/` | `payload/payload.py`, the extension payload encoder and decoder, which also shows a card ROM's code and finds disc extensions in disc images, and `ring/`, which replays disc authentication's checks and builds the ring's sectors |
 | `tests/firmware/` | The [firmware tests](#firmware-tests), on dumps you supply (`make firmware-test`) |
+| `tests/speed.py` | The library's [speed](#speed) on fixed runs, alone or beside another build's (`make speed`) |
 | `dumps/` | The dumps you supply ([dumps/README.md](dumps/README.md)) |
 
 ## Building
@@ -1064,6 +1065,7 @@ make                 # build/libcdblock.a and the shared library
 make test            # the tests under AddressSanitizer, UBSan and libstdc++ assertions
 make sanitized       # the shared library under the same sanitizers, in build/sanitized/
 make firmware-test   # the shared library, then the firmware tests on the dumps in dumps/
+make speed           # the shared library, then its time for an instruction on fixed runs
 make format          # the C and C++ sources through clang-format 23, in place
 ```
 
@@ -1424,6 +1426,39 @@ tests' names. `make test` needs neither Python nor dumps.
 `tests/firmware/pins/`, a file for each result. A change to the library that moves one brings the
 file rewritten by `python -m tests.firmware --write-pins` with the test's name, which prints each
 figure that changed. A test that skipped something keeps the file's figures its run did not give.
+
+## Speed
+
+`make speed` builds the shared library and prints the time it takes for an instruction on fixed runs,
+with each run's instructions and cycles. The clock is on in all of them. `PYTHON` and `DUMPS` work as
+for the firmware tests.
+
+```
+make speed                                      # this tree's library
+make speed BASE=../main/build/libcdblock.so     # beside another build of it
+```
+
+- `ram-plain` and `buffer-plain` are a loop of register instructions with no firmware, in the on-chip
+  RAM and in the buffer DRAM. `ram-data` and `buffer-data` have two loads and two stores a pass, and
+  `ram-checked` and `buffer-checked` run that loop with 241 code ranges and 17 write areas declared.
+- `idle`, `read` and `job` need the CDB105 dump and are skipped without it: the firmware's idle loop,
+  a double speed read with the host taking the sectors, and the decompress example's job, which
+  needs the binutils `--extension` uses.
+- Only the time inside the library's calls that run the board counts, not the Python between them.
+- A figure is the least of a run's 16 repeats, each on a new board in a new process, as what disturbs a
+  repeat only adds time. A repeat that executes other instructions or passes other cycles than the
+  one before it fails the run.
+- With `BASE` each repeat times both libraries, one after the other, and a run more than 5% slower
+  than the base's fails. A base without one of the functions the Python binding declares is not
+  compared.
+- Figures from two machines do not compare. On Windows two copies of one DLL can sit 20% apart in
+  every process, so compare builds in the Docker image there.
+- `python -m tests.speed` runs it on the library `build/` holds, with `--dumps DIR`, `--base LIB`,
+  `--repeats N` and the runs' names.
+
+On a pull request the `speed` job in `.github/workflows/verification.yml` compares the change merged
+into its base with the base alone, both built and timed on the same runner. It has no dump, so only
+the loops run. No other job needs it, and a pull request can merge with it failed.
 
 ## Licence
 
