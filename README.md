@@ -1358,7 +1358,7 @@ has that name, as on Windows.
   image whose header names a disc extension and `--disc` on the command line, there also with an
   image that carries the bootstrap example as its extension.
 
-Nineteen more run one area of the firmware's code each, with the events given by the test one at
+Twenty-two more run one area of the firmware's code each, with the events given by the test one at
 a time. A run is allowed its area's code, and the memory and the device registers that code writes,
 and each case's end and instruction count are pinned, with the area's instructions the cases
 reach. Two are special cases: `startup` is held to its code alone, and `idle` has no area and
@@ -1414,6 +1414,15 @@ are left out: part of their code is at other addresses.
 - `read`: a data track read through sector pulses, DMA channel 0 and the decoder's status, with
   `30` to `32`: the delivery gate, the approach, retries, the forms of mode 2, a full buffer and
   sectors that arrive while task 1 corrects one.
+- `filesystem`: `70` to `75` on ISO 9660 discs the test builds: the root through the volume
+  descriptor, directories past the table's 254 files, XA fields, a second session, files read whole,
+  from an offset and interleaved, and reads ended part way. The table is compared with a model.
+- `correction`: task 1's correction of mode 1 and mode 2 form 1 sectors with their EDC and parity and
+  errors the test puts in, each corrected slot, pass and result word compared with a model.
+- `subcode`: the R-W subcode of an audio play: the interrupt that collects its packs, with symbol
+  errors, lost and late frames and block starts out of place, task 2's decoding and `20` sending the
+  packs, compared with a model after each frame. The model leaves out packs with a symbol of more
+  than six bits: there one case takes the firmware's result and requires a failure.
 
 The run first names each dump that is missing or not the known one, then each test runs what the
 dumps there allow. The extension cases need the binutils `--extension` uses. Results go to

@@ -219,6 +219,12 @@ startup a364 a3b6
 startup a3b8 a3fa
 startup a460 a4c8
 startup ba34 ba46
+subcode 5cb8 5dba
+subcode 5dbc 5e14
+subcode 5e74 5f7c
+subcode 5fa4 627a
+subcode 6354 63cc
+subcode 9170 919c
 task5 4594 45e2
 task5 4bae 4bda
 task5 4e98 4ed4
