@@ -1421,7 +1421,8 @@ are left out: part of their code is at other addresses.
   errors the test puts in, each corrected slot, pass and result word compared with a model.
 - `subcode`: the R-W subcode of an audio play: the interrupt that collects its packs, with symbol
   errors, lost and late frames and block starts out of place, task 2's decoding and `20` sending the
-  packs, compared with a model after each frame.
+  packs, compared with a model after each frame. The model leaves out packs with a symbol of more
+  than six bits: there one case takes the firmware's result and requires a failure.
 
 The run first names each dump that is missing or not the known one, then each test runs what the
 dumps there allow. The extension cases need the binutils `--extension` uses. Results go to

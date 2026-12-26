@@ -6,20 +6,24 @@
 - The stream is packs with both parities, swapped and interleaved as on a disc, with symbol errors,
   frames without an interrupt, late ones and block starts out of place (subcode_model.py).
 - After each frame the handler's record, task 2's state, the ring of 32 packs and the results of each
-  decoded pack equal the model's.
+  decoded pack equal the model's. The model leaves out a pack with a symbol of more than six bits, which
+  frames during a decoding lead to: there the case takes the firmware's result and requires a failure.
 - Frames that come while task 2 decodes: it is stopped before a pack's P parity, and they arrive there.
 - Task 2 entered at its wake with a message.
 - Pinned: where each case ends, its instructions from idle, the interrupts accepted, the exceptions
-  entered, the responses and the packs decoded, and the area's instructions the cases reach.
+  entered, the responses, the packs decoded and the ring's SHA-1, and the area's instructions the cases
+  reach.
 """
+import hashlib
 from dataclasses import replace
 
 from .bench import DECODER_ENABLES, IDLE, IRQ7, hex_words, qpos, require, run_test
 from .read import ReadBench, subcode_play
 from .rw import PACK, mul, p_parity
 from .state import CURRENT
-from .subcode_model import (BLOCK, FAILED, FRAME, INTERVAL, START, Decoded, Model, Source, added, beyond, decode_q,
-                            errors_at, failing, failures, index, looks_like, lose, p_syndromes, pack, power, slot_of)
+from .subcode_model import (BLOCK, FAILED, FRAME, INTERVAL, PACKS, START, Decoded, Model, Source, added, beyond,
+                            decode_q, errors_at, failing, failures, index, looks_like, lose, p_syndromes, pack, power,
+                            slot_of)
 
 RING = 0x09074E10
 # Task 2 where it waits for a message and wakes with one, before a pack's P parity and with both of its
@@ -368,7 +372,8 @@ def subcode_off(b):
     bd.decoder_subcode(0xC0)
     bd.timer_counter(4, (b.time + INTERVAL) & 0xFFFF)
     bd.decoder_flags(FRAME | START)
-    require(IRQ7 not in b.interrupts(start), "no interrupt")
+    b.run()
+    require(IRQ7 not in b.interrupts(start) and b.exit == IDLE, "no interrupt")
     for x in range(1, 4):
         require(get_pack(b, f"pack {x}").pack == pack(x), f"pack {x} to the host")
     waits(b, "caught up")
@@ -435,7 +440,7 @@ CASES.append(("subcode-status-error", "reset, the read error's bit set on the wa
 
 def figures(b):
     return dict(interrupts=b.accepted(), traps=b.traps(), responses=[hex_words(r) for r in b.responses],
-                decodedPacks=len(b.decoded))
+                decodedPacks=len(b.decoded), ring=hashlib.sha1(b.bd.peek(RING, PACK * PACKS)).hexdigest())
 
 
 def run(context):

@@ -63,7 +63,8 @@ def syndromes(s, vector):
 
 def _edc(data):
     """The CRC with P(x) = (x^16 + x^15 + x^2 + 1)(x^16 + x^2 + x + 1), least significant bit and byte
-    first."""
+    first. The sectors carry it as part of what the parity covers. Nothing checks it: the test gives the
+    decoder's error status, and the firmware goes by its result word alone."""
     c = 0
     for byte in data:
         c ^= byte

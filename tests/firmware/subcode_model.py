@@ -3,7 +3,8 @@
 rw.py has the packs' parity, swaps and interleave. A Source gives the stream frame by frame, with
 errors in its packs, frames without an interrupt and block starts out of place. The model follows the
 interrupt handler's count of the frames and task 2's decoding, with a decoder of its own: syndromes,
-Newton's identities and a search for the two locators.
+Newton's identities and a search for the two locators. It does not decode a pack with a symbol of more
+than six bits, whose result the case gives.
 """
 from collections import namedtuple
 from dataclasses import dataclass

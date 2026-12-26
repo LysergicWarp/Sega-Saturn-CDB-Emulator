@@ -10,7 +10,7 @@
   entered, the responses and each corrected sector's slot, result word and passes, and the area's
   instructions the cases reach.
 """
-from .bench import IDLE, drive_command, hex_words, require, run_test, slot
+from .bench import IDLE, POST, drive_command, hex_words, require, run_test, slot
 from .correction_model import (EXP, P_VECTORS, Q_VECTORS, corrected, damaged, form1, mode1, mul, past_the_end, q_parity,
                                syndromes, text, word)
 from .read import (CORRECTION, PAUSED, QUEUE, STREAM, ReadBench, at, data, first_pass, held_sector, partition_is, play,
@@ -26,15 +26,22 @@ DELIVERED, RETRIED, READ_ERROR = [], [0x06050000], [0x06050002]
 
 
 class CorrectionBench(ReadBench):
-    """A bench that keeps task 1's passes, each P or Q with its result, and each corrected sector's slot,
-    result word and passes."""
+    """A bench that keeps task 1's passes, each P or Q with its result, the result word at each of its
+    answers, and each corrected sector's slot, result word and passes."""
 
     def __init__(self, board):
         super().__init__(board)
-        self.passes, self.answers = [], []
+        self.passes, self.words, self.answers = [], [], []
 
     def events(self):
         events = super().events()
+        post = events[POST]
+
+        def answer(b):
+            post(b)
+            if self.posts[-1][1] == ANSWER:
+                self.words.append(b.peek16(Q_RESULT))
+        events[POST] = answer
         events[P_RETURN] = lambda b: self.passes.append(("P", b.peek8(P_RESULT)))
         events[Q_RETURN] = lambda b: self.passes.append(("Q", b.peek8(Q_RESULT)))
         return events
@@ -46,12 +53,14 @@ def answered(b, count):
     require(seen == [(5, SENT), (1, ANSWER)] * count, "each slot sent, then answered")
 
 
-def modelled(b, n, s, pairs, passes):
-    """Slot n after the correction of sector s, and its passes. Returns the model's correction."""
+def modelled(b, n, s, pairs, passes, result):
+    """Slot n after the correction of sector s, its passes and its result word. Returns the model's
+    correction."""
     m = corrected(s, pairs)
     require(b.bd.peek(slot(n) + 12, 0x930 - 12) == m.sector[12:], f"slot {n}'s bytes")
     require(passes == m.passes, f"passes {text(passes)}, the model's {text(m.passes)}")
-    b.answers.append([n, f"{m.word:04x}", text(passes)])
+    require(result == m.word, f"result word {result:04x}, the model's {m.word:04x}")
+    b.answers.append([n, f"{result:04x}", text(passes)])
     return m
 
 
@@ -64,9 +73,7 @@ def correct(b, f, s, pairs):
     require(b.corrections[-1] == (SENT, n) and bd.peek32(0x0F000710) == slot(n) + 12
             and bd.peek32(0x0F000714) == int.from_bytes(s[12:16], "big"), "slot, header's address and saved header")
     answered(b, 1)
-    m = modelled(b, n, s, pairs, b.passes)
-    require(bd.peek16(Q_RESULT) == m.word, f"result word {m.word:04x}")
-    return m
+    return modelled(b, n, s, pairs, b.passes, b.words[-1])
 
 
 def one_sector(errors, pairs, passes, end, make=mode1, whole=True):
@@ -155,11 +162,11 @@ def bitmap(b):
     require(b.exit == IDLE, "idle after the corrections")
     answered(b, 3)
     passes = list(b.passes)
-    for n, sector in zip(slots, d):
+    for n, sector, result in zip(slots, d, b.words):
         count = len(corrected(sector, 0).passes)
-        m = modelled(b, n, sector, 0, passes[:count])
+        modelled(b, n, sector, 0, passes[:count], result)
         del passes[:count]
-    require(not passes and bd.peek16(Q_RESULT) == m.word, "three corrections' passes, the last one's result word")
+    require(not passes and len(b.words) == 3, "three corrections' passes and result words")
     require(not any(bd.peek8(0x0F0006A0 + n // 8) & 1 << n % 8 for n in slots), "bitmap cleared")
     partition_is(b, s)
 

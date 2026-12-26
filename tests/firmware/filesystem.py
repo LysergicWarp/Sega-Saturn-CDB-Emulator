@@ -40,8 +40,11 @@ DESCRIPTOR, READ_ROOT, CHANGE, READ_FILE, READ_ON, SKIP = 1, 2, 3, 5, 0x14, 0x34
 
 
 class FileSystemBench(ReadBench):
+    """A bench that keeps the drive's report where it pauses."""
+
     def __init__(self, board):
         super().__init__(board, "filesystem")
+        self.paused = PAUSED
 
     def posted(self, messages, why):
         """The messages posted since the last look, without task 5's own and what a read's sectors and
@@ -93,24 +96,24 @@ def start_sessions(b, sessions, home):
             b.frame(PAUSED)
         for lead_in in reports:
             b.frame(lead_in)
-    if bd.peek8(0x0F00025F) & 0x80:
-        require(bd.peek8(0x0F0002A5) == 21, "TOC wanted")
-        b.sends(drive_command(0x03, len(sessions) + 1, speed=2), PAUSED, "TOC of one more session")
-        b.frame([0x94, 0x41, 0, 0x01, 0, 0, 0, 0, 0x00, 0x02, 0x00])
+    require(bd.peek8(0x0F00025F) & 0x80 and bd.peek8(0x0F0002A5) == 21, "TOC of one more session wanted")
+    b.sends(drive_command(0x03, len(sessions) + 1, speed=2), PAUSED, "TOC of one more session")
+    b.frame([0x94, 0x41, 0, 0x01, 0, 0, 0, 0, 0x00, 0x02, 0x00])
     require(bd.peek8(0x0F0002A5) == 22 and bd.peek32(0x0F0002A0) == home, f"TOC collected, seek to {home}")
     require(bd.peek32(0x09000068) == 0x41000096 and bd.peek8(0x09000000) == len(sessions), "sessions counted")
+    b.paused = report(SESSIONS, 0x46, home)
     for _ in range(3):
-        b.frame(report(SESSIONS, 0x46, home))
+        b.frame(b.paused)
     require(bd.peek8(0x0F0002A5) == 5 and bd.peek8(0x0F00028A) == 1, "paused")
     b.posts.clear()
 
 
-def serve(b, d, target, paused=PAUSED):
+def serve(b, d, target):
     """A read from target: 06 goes out from the frame before it, the drive reports reading there, two
     pulses lock the decoder and that frame's sector arrives first."""
     bd, before = b.bd, target - 1
     require(bd.peek8(0x0F0002A5) == 4 and bd.peek32(0x0F0002A0) == target, f"read staged for {target}")
-    b.sends(drive_command(0x06, before >> 16, before >> 8 & 0xFF, before & 0xFF, speed=2), paused, f"read from {before}")
+    b.sends(drive_command(0x06, before >> 16, before >> 8 & 0xFF, before & 0xFF, speed=2), b.paused, f"read from {before}")
     b.frame(report(d, 0x36, before))
     require(bd.peek8(0x0F0002A5) == 12, "drive state 12")
     b.lock(0x411A)
@@ -136,11 +139,10 @@ def open_gate(b, d, scan=150, home=150):
     last session's first track, end the header scan with result 2, which leaves the delivery gate open.
     Task 6 then seeks back to home and pauses."""
     bd = b.bd
-    paused = report(d, 0x46, home)
     b.host(0xE000, 0, 0x0500, 0)
     require(bd.peek8(0x0907ADCB) == 3 and bd.peek32(0x0F0002BC) == scan, "header scan requested")
     b.posted([0x07810008, 0x06070002], "E0 request")
-    serve(b, d, scan, paused)
+    serve(b, d, scan)
     f = scan
     while f < scan + 15 and not b.taken(0x06070003):
         at(b, d, f)
@@ -149,9 +151,9 @@ def open_gate(b, d, scan=150, home=150):
     b.host(0xE100)
     require(bd.peek16(0x0F000786) == 0x0002 and bd.peek8(0x0F000788) == 0xFF and bd.peek8(0x0F0007B0) == 0,
             "result 2, gate open")
-    b.sends(drive_command(0x09, home >> 16, home >> 8 & 0xFF, home & 0xFF, speed=2), paused, f"seek back to {home}")
-    b.frame(paused)
-    b.frame(paused)
+    b.sends(drive_command(0x09, home >> 16, home >> 8 & 0xFF, home & 0xFF, speed=2), b.paused, f"seek back to {home}")
+    b.frame(b.paused)
+    b.frame(b.paused)
     require(bd.peek8(0x0F0002A5) == 5, f"paused at {home}")
     b.posts.clear()
 
@@ -253,8 +255,8 @@ def ended(b, f, state, why, before=()):
     require(bd.peek8(0x0F00076B) == state and step(b) == 0 and bd.peek8(0x0907ADCB) == 0
             and bd.peek8(0x0F000603 + 6 * f) == 0, f"{why}: state {state}, notification off")
     b.posted([*before, 0x06070001], f"{why}: pause to task 6")
-    b.sends(drive_command(0x08, speed=2), PAUSED, f"{why}: pause")
-    b.frame(PAUSED)
+    b.sends(drive_command(0x08, speed=2), b.paused, f"{why}: pause")
+    b.frame(b.paused)
     require(bd.peek8(0x0F0002A5) == 5, f"{why}: paused")
     b.posts.clear()
 
@@ -361,7 +363,8 @@ def read_file(b, d, f, fid, offset, frames, number, why):
     serve(b, d, frames[0])
     for n in frames:
         at(b, d, n)
-        require(b.taken(NOTIFIED, LAST_NOTIFIED) == (n == frames[-1]), f"{why}: posted at the last sector alone")
+        require(not b.taken(NOTIFIED) and b.taken(LAST_NOTIFIED) == (n == frames[-1]),
+                f"{why}: posted at the last sector alone")
     require(bd.peek32(0x0F00034C) == 0, f"{why}: none to come")
     ended(b, f, 2, why)
     require(bd.peek8(0x0F00069F) == 0x20 | f, f"{why}: device 15 still connected")
