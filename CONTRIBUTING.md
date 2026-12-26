@@ -13,8 +13,8 @@ reviewed either.
 
 1. The pull request's checks pass, and the firmware tests ran on the change with their summary in
    the pull request ([tests](#tests)).
-2. A pull request for an issue labelled `needs hardware` brings the measurements and how they were
-   taken ([hardware](#hardware)).
+2. A pull request for an issue labelled `needs console`, `needs card` or `needs analyser` brings the
+   measurements and how they were taken ([hardware](#hardware)).
 3. It meets the issue's acceptance list, item by item ([issues](#issues)).
 4. It follows the [rules for the code](#rules-for-the-code).
 
@@ -74,9 +74,15 @@ docker run --rm -v "${PWD}:/src" cdblock-build make firmware-test
 
 ## Hardware
 
-An issue labelled `needs hardware` waits on a console measurement or a capture. Its Unknown section
-lists what is missing. A pull request for it is not accepted until those points are answered, on
-the issue or in the pull request.
+An issue with a `needs` label waits on measurements from hardware. Its Unknown section lists the
+missing points, and each label says what at least one of them takes:
+
+- `needs console`: a program on a console with no MPEG card.
+- `needs card`: an MPEG card in the slot.
+- `needs analyser`: a logic analyser at the pins, where no program can read the answer.
+
+A pull request for such an issue is not accepted until those points are answered, on the issue or
+in the pull request. A capture also answers a point that a program could.
 
 - A measurement names the console and its board, the CD block's firmware revision, the drive, the
   MPEG card if one was in, and the method: the test disc that ran on the console, or the capture
@@ -91,8 +97,8 @@ the issue or in the pull request.
 Elsewhere a hardware fact cites its source as the README does: the manual, its section and the
 printed page. Firmware behaviour cites the
 [firmware documentation](https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Documentation).
-Behaviour the manuals leave open, or taken from another emulator, can land where the issue does
-not carry the label. The code and the README then mark it unconfirmed.
+Behaviour the manuals leave open, or taken from another emulator, can land where the issue carries
+none of the three labels. The code and the README then mark it unconfirmed.
 
 ## Rules for the code
 

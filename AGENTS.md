@@ -32,11 +32,11 @@ user which, and what is missing.
   whatever other revisions are there. The dumps are your user's to supply. Never add one to the
   repository.
 - `make format` changes a file, or clang-tidy reports something.
-- The issue is labelled `needs hardware` and your user has no console measurements for the points
-  under its Unknown section. The manuals, a CD standard and another emulator's code do not answer
-  them. Figures read from a test disc need the disc's source code with them, and figures read
-  with an instrument need the matching traces, such as a logic analyser's capture files. Do not
-  implement the change on a guess.
+- The issue is labelled `needs console`, `needs card` or `needs analyser` and your user has no
+  hardware measurements for the points under its Unknown section. The manuals, a CD standard and
+  another emulator's code do not answer them. Figures read from a test disc need the disc's source
+  code with them, and figures read with an instrument need the matching traces, such as a logic
+  analyser's capture files. Do not implement the change on a guess.
 - An acceptance item of the issue is not met, or no test covers it.
 - The change has no issue.
 
