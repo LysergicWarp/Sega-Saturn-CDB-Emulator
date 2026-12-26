@@ -11,7 +11,7 @@
 #   make speed        the shared library, then its time for an instruction on fixed runs, those of
 #                          the firmware with the CDB105 dump in DUMPS (Python 3)
 #   make speed BASE=LIB    compared with another build of it
-#   make format      the C and C++ sources through clang-format, in place
+#   make format       the C and C++ sources through clang-format, in place
 #
 # Warnings are errors.
 

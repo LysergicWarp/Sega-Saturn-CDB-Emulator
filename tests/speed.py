@@ -16,7 +16,8 @@ the idle loop:
 - read: a double speed read into the buffer, the host taking the sectors with 61.
 - job: the decompress example's job, whose extension needs the binutils the firmware tests use.
 
-Only the time inside the library's calls that run the board counts, not the Python between them. A
+Only the time inside the library's calls that run the board counts, not the Python between them. What
+a call from Python costs counts with it, most in read, which makes one about every 13 instructions. A
 run is repeated, and one repeat that executes other instructions or passes other cycles than the one
 before it fails the run. The figure is the least of the repeats, in nanoseconds for an instruction, as
 what disturbs a repeat only adds time. Each repeat has a new process: timings within one agree far
@@ -27,8 +28,8 @@ times both, one after the other. A run more than SLOWER percent slower than the 
 its own after the table, which starts with "slower:". A base without one of the functions
 cdblock/binding.py declares is not compared.
 
-Exits with 1 when a run fails and with 2 when there is no library to load. A slower run is no
-failure.
+Exits with 1 when a run fails and with 2 when there is no library to load or no --dumps folder. A
+slower run is no failure.
 """
 import argparse
 import importlib.util
@@ -266,11 +267,14 @@ def measure(run, inputs, libraries, repeats):
     spawn = multiprocessing.get_context("spawn")
     for _ in range(repeats):
         for n, path in order:
-            with ProcessPoolExecutor(1, mp_context=spawn) as process:
-                *done, seconds = process.submit(repeat, path, run, inputs).result()
+            try:
+                with ProcessPoolExecutor(1, mp_context=spawn) as process:
+                    *done, seconds = process.submit(repeat, path, run, inputs).result()
+            except (Failure, RunError, EmulatorError, BrokenProcessPool) as error:
+                raise Failure(f"{path}: {error}") from error
             before = counts[n] or done
-            expect(done == before, "a repeat ran {:,} instructions in {:,} cycles, the one before it {:,} in "
-                                   "{:,}".format(*done, *before))
+            expect(done == before, "{}: a repeat ran {:,} instructions in {:,} cycles, the one before it {:,} in "
+                                   "{:,}".format(path, *done, *before))
             counts[n] = done
             least[n] = min(least[n], seconds)
         # Neither library always runs first.
@@ -308,6 +312,8 @@ def main(argv=None):
         parser.error(f"no run {', '.join(unknown)}: the runs are {', '.join(RUNS)}")
     if args.repeats < 1:
         parser.error("--repeats is at least 1")
+    if not args.dumps.is_dir():
+        parser.error(f"--dumps {args.dumps}: no such folder")
     libraries = [path.resolve() for path in (args.base, binding.library_path()) if path]
     for path in list(libraries):
         try:
@@ -320,25 +326,26 @@ def main(argv=None):
             print(f"nothing to compare, the base's library does not load: {error}", flush=True)
             libraries.remove(path)
 
-    roms = Dumps(args.dumps).roms
+    dumps = Dumps(args.dumps)
     columns = f"{'base ns':>9} {'ns':>9} {'change':>8}" if len(libraries) == 2 else f"{'ns':>9}"
     print(f"{'run':14} {'instructions':>12} {'cycles':>12} {columns}", flush=True)
     failed, slower = False, []
     for name in args.runs or RUNS:
         run, inputs = loop, LOOPS.get(name)
         if name in FIRMWARE:
-            if "cdb105" not in roms:
-                print(f"{name:14} skipped: no CDB105 dump in {args.dumps}", flush=True)
+            if "cdb105" not in dumps.roms:
+                why = next(line for line in dumps.missing if line.startswith("cdb105.bin"))
+                print(f"{name:14} skipped: {why}", flush=True)
                 continue
             run, prepare = FIRMWARE[name]
             try:
-                inputs = prepare(roms["cdb105"].read_bytes())
+                inputs = prepare(dumps.rom("cdb105"))
             except extension.ExtensionError as error:
                 print(f"{name:14} skipped: {error}", flush=True)
                 continue
         try:
             slower.append(report(name, measure(run, inputs, libraries, args.repeats)))
-        except (Failure, RunError, EmulatorError, BrokenProcessPool) as error:
+        except Failure as error:
             print(f"{name:14} failed: {error}", flush=True)
             failed = True
     for what in filter(None, slower):

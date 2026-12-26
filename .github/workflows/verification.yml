@@ -199,13 +199,14 @@ jobs:
           docker run --rm -v "$PWD:/src" -v "$RUNNER_TEMP/base:/base" --user "$(id -u):$(id -g)" cdblock-build \
             make -s speed BASE=/base/build/libcdblock.so | tee "$RUNNER_TEMP/speed.txt"
 
-      # The table on the run's page, and a warning on the pull request's checks for each run the bench
-      # names as slower.
+      # The table on the run's page, and on the pull request's checks a warning for each run the bench
+      # names as slower and a notice when there was nothing to compare with.
       - name: Report
         if: ${{ !cancelled() && steps.speed.outcome != 'skipped' }}
         run: |
           { echo '```'; cat "$RUNNER_TEMP/speed.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          sed -n 's/^slower: /::warning title=Speed::/p' "$RUNNER_TEMP/speed.txt"
+          sed -n -e 's/^slower: /::warning title=Speed::/p' \
+            -e 's/^nothing to compare/::notice title=Speed::&/p' "$RUNNER_TEMP/speed.txt"
 
   # The runner holds every dump in /dumps, laid out as dumps/README.md lists them. The build and
   # the tests run as tester, a user apart from the runner's own.

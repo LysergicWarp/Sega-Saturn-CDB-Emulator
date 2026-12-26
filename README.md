@@ -1444,7 +1444,9 @@ make speed BASE=../main/build/libcdblock.so     # beside another build of it
 - `idle`, `read` and `job` need the CDB105 dump and are skipped without it: the firmware's idle loop,
   a double speed read with the host taking the sectors, and the decompress example's job, which
   needs the binutils `--extension` uses.
-- Only the time inside the library's calls that run the board counts, not the Python between them.
+- Only the time inside the library's calls that run the board counts, not the Python between them. The
+  cost of a call from Python counts with it: `read` makes one about every 13 instructions, so a
+  slowdown in the library shows smaller there than in the other runs.
 - A figure is the least of a run's 16 repeats, each on a new board in a new process, as what disturbs a
   repeat only adds time. A repeat that executes other instructions or passes other cycles than the
   one before it fails the run.
@@ -1459,7 +1461,8 @@ make speed BASE=../main/build/libcdblock.so     # beside another build of it
 On a pull request the `speed` job in `.github/workflows/verification.yml` compares the change merged
 into its base with the base alone, both built and timed on the same runner. It has no dump, so only
 the loops run. The table is on the run's page, and each run more than 5% slower is a warning on the
-pull request's checks. A slowdown does not fail the job, and no other job or merge waits for it.
+pull request's checks. A base it cannot compare with is a notice there. A slowdown does not fail the
+job, and no other job or merge waits for it.
 
 ## Licence
 
