@@ -8,6 +8,9 @@
 #                          test skipping what a missing dump needs (Python 3)
 #   make firmware-test DUMPS=DIR TESTS="package decoder"   other dumps, some of the tests, their
 #                          results in RESULTS (build/firmware-tests)
+#   make speed        the shared library, then its time for an instruction on fixed runs, those of
+#                          the firmware with the CDB105 dump in DUMPS (Python 3)
+#   make speed BASE=LIB    compared with another build of it
 #   make format       the C and C++ sources through clang-format, in place
 #
 # Warnings are errors.
@@ -22,6 +25,7 @@ PYTHON ?= python3
 DUMPS ?= dumps
 RESULTS ?= build/firmware-tests
 TESTS ?=
+BASE ?=
 
 WARNINGS := -Wall -Wextra -Wpedantic -Werror -Wshadow -Wconversion -Wsign-conversion -Wcast-qual \
 	-Wformat=2 -Wnull-dereference -Wundef -Wnon-virtual-dtor -Woverloaded-virtual \
@@ -100,12 +104,15 @@ test: $(TEST_DIR)/tests$(EXE)
 firmware-test: build/$(SHARED_NAME)
 	$(PYTHON) -m tests.firmware --dumps $(abspath $(DUMPS)) --out $(abspath $(RESULTS)) $(TESTS)
 
+speed: build/$(SHARED_NAME)
+	$(PYTHON) -m tests.speed --dumps $(abspath $(DUMPS)) $(if $(BASE),--base $(abspath $(BASE)))
+
 format:
 	$(CLANG_FORMAT) -i $(FORMATTED)
 
 clean:
 	rm -rf build
 
-.PHONY: all sanitized test firmware-test format clean
+.PHONY: all sanitized test firmware-test speed format clean
 
 -include $(RELEASE:.o=.d) $(CHECKED:.o=.d) $(TEST_OBJECTS:.o=.d)

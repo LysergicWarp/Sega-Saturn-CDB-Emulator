@@ -73,6 +73,33 @@ void checks()
         cdblock_add_code_range(b, 0x400, 0x402);
         CHECK(b.run(10) == CDBLOCK_EXIT_ERROR && contains(b.error(), "outside the declared code"));
     }
+    // Code in the RAM: two declared ranges, the gap between them, and neither once the checks are
+    // cleared.
+    {
+        Program p;
+        p.loop();
+        Board b(p);
+        const auto enter = [&](uint32_t pc) {
+            for (uint32_t at = 0x0f000100; at < 0x0f000140; at += 2)
+                b.write(at, 2, 0x0009); // NOP
+            cdblock_cpu cpu = b.cpu();
+            cpu.pc = pc;
+            cdblock_set_cpu(b, &cpu);
+        };
+        cdblock_add_code_range(b, 0x400, 0x404);
+        cdblock_add_code_range(b, 0x0f000120, 0x0f000128);
+        cdblock_add_code_range(b, 0x0f000100, 0x0f000108);
+        enter(0x0f000120);
+        CHECK(b.run(4) == CDBLOCK_EXIT_BUDGET);
+        enter(0x0f000100);
+        CHECK(b.run(4) == CDBLOCK_EXIT_BUDGET);
+        CHECK(b.run(1) == CDBLOCK_EXIT_ERROR && contains(b.error(), "outside the declared code at 0x0f000108"));
+        cdblock_reset(b);
+        cdblock_clear_checks(b);
+        cdblock_add_code_range(b, 0x400, 0x404);
+        enter(0x0f000100);
+        CHECK(b.run(1) == CDBLOCK_EXIT_ERROR && contains(b.error(), "outside the declared code at 0x0f000100"));
+    }
     {
         Program p;
         access_program(p, 0x0f000100, true, 4);

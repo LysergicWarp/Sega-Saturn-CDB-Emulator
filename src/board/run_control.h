@@ -102,6 +102,8 @@ class RunControl
     std::vector<uint32_t> stops;
     std::vector<uint8_t> rom_stops, rom_code_ok;
     std::vector<std::pair<uint32_t, uint32_t>> code_ranges, write_areas, write_stops;
+    // The code range that held the last PC outside the ROM, empty before the first.
+    std::pair<uint32_t, uint32_t> last_code{0, 0};
     uint64_t run_count = 0, run_budget = 0, run_end = 0;
     bool first_boundary = false, skip_first = false, write_hit = false;
 
@@ -111,7 +113,9 @@ class RunControl
             return rom_stops[pc >> 1] != 0;
         return std::find(stops.begin(), stops.end(), pc) != stops.end();
     }
-    // Looks pc up in the code ranges, keeping the answer for a ROM PC inside them.
+    // Looks pc up in last_code and then in the code ranges, keeping the answer for a ROM PC inside
+    // them and the range for any other. The look at last_code is here and not in code_allowed, which
+    // is inlined where every instruction passes.
     bool in_code(uint32_t pc);
 };
 

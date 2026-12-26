@@ -42,6 +42,8 @@ run in the `Dockerfile`'s image. A first pull request's checks run once a mainta
 - The image's build of `libcdblock.so` and `cdblock.dll`, and of the tests against libc++.
 - The build of the library and the tests with MSVC, from a Developer PowerShell with the commands
   in the README's [Building](README.md#building).
+- `speed` times the library against the base's ([speed](README.md#speed)) and warns of a run more
+  than 5% slower. The pull request says why it is.
 
 `make firmware-test` needs the dumps, so it runs on your machine, with the CDB105 dump in `dumps/`
 ([dumps/README.md](dumps/README.md)). The dumps are not in the repository and never go into it.

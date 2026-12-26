@@ -50,16 +50,21 @@ void RunControl::clear_checks()
 {
     code_ranges.clear();
     write_areas.clear();
+    last_code = {0, 0};
     std::fill(rom_code_ok.begin(), rom_code_ok.end(), uint8_t(0));
 }
 
 bool RunControl::in_code(uint32_t pc)
 {
+    if (pc >= last_code.first && pc < last_code.second)
+        return true;
     for (const auto &[start, end] : code_ranges)
         if (pc >= start && pc < end)
         {
             if (pc < rom_size)
                 rom_code_ok[pc >> 1] = 1;
+            else
+                last_code = {start, end};
             return true;
         }
     return false;
