@@ -86,8 +86,7 @@ class RunControl
     void clear_checks();
     bool code_allowed(uint32_t pc)
     {
-        return code_ranges.empty() || (pc < rom_size && rom_code_ok[pc >> 1]) ||
-               (pc >= last_code.first && pc < last_code.second) || in_code(pc);
+        return code_ranges.empty() || (pc < rom_size && rom_code_ok[pc >> 1]) || in_code(pc);
     }
     bool write_allowed(uint32_t address, unsigned size) const
     {
@@ -114,8 +113,9 @@ class RunControl
             return rom_stops[pc >> 1] != 0;
         return std::find(stops.begin(), stops.end(), pc) != stops.end();
     }
-    // Looks pc up in the code ranges, keeping the answer for a ROM PC inside them and the range for
-    // any other.
+    // Looks pc up in last_code and then in the code ranges, keeping the answer for a ROM PC inside
+    // them and the range for any other. The look at last_code is here and not in code_allowed, which
+    // is inlined where every instruction passes.
     bool in_code(uint32_t pc);
 };
 

@@ -56,6 +56,8 @@ void RunControl::clear_checks()
 
 bool RunControl::in_code(uint32_t pc)
 {
+    if (pc >= last_code.first && pc < last_code.second)
+        return true;
     for (const auto &[start, end] : code_ranges)
         if (pc >= start && pc < end)
         {
