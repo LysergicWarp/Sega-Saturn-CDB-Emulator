@@ -6,8 +6,8 @@ them, and a test fails a case whose run wrote a register outside them.
 
 The allowances come in layers, each adding to the one before it: the tasks' setup first, then the
 host's commands, group E, the disc check, the drive, playback, reads, data transfer, sector data, the
-file system and the buffer. The sector correction's layer adds to sector data's and the message
-services' to the commands' alone. A test names the layer it runs on.
+file system and the buffer. The sector correction's layer adds to sector data's, the subcode's to the
+correction's and the message services' to the commands' alone. A test names the layer it runs on.
 """
 from cdblock import binding
 
@@ -67,6 +67,8 @@ LAYERS = [
     ("filesystem", ("filesystem",), [], []),
     ("buffer", ("buffer",), [], []),
     ("correction", ("correction",), [], [], "sectordata"),
+    # The ring of 32 subcode packs.
+    ("subcode", ("subcode",), [], [(0x09074E10, 0x09075110)]),
     # The lock services, the diagnostic trap's entry and the test's task code, which writes the
     # words that lead to it.
     ("messages", ("messages",), areas.ranges("locks") + [(0x1BF8, 0x1BFE), TASK_CODE], [TASK_WORDS], "commands"),

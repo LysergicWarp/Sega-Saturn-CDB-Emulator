@@ -5,14 +5,14 @@ usage:
 
 TEST is decoder, encoding, scripts, package, authentication, image, startup, idle, locks, scheduler,
 messages, loaders, header, tasks, task5, task6, task8, commands, transfer, group_e, sector,
-sectordata, buffer, playback or read, all of them by default. --dumps names the folder of dumps that
-dumps/README.md lists, the repository's dumps/ by default. The run names each dump missing, then
-each test runs the parts its dumps allow. The extension cases assemble the example extensions with
-the binutils CDBLOCK_BINUTILS names, the first of sh-elf- and sh2eb-elf- on PATH or the Dockerfile's
-in build/binutils/, and are skipped without them. Each test writes its results to results-TEST.json
-in the --out folder, build/firmware-tests by default, the decoder and the tests from startup on one
-file for each revision they run on. Exits with 1 when a case fails or a pinned total differs, and
-with 2 when --dumps names no folder.
+sectordata, buffer, playback, read, filesystem, correction or subcode, all of them by default.
+--dumps names the folder of dumps that dumps/README.md lists, the repository's dumps/ by default. The
+run names each dump missing, then each test runs the parts its dumps allow. The extension cases
+assemble the example extensions with the binutils CDBLOCK_BINUTILS names, the first of sh-elf- and
+sh2eb-elf- on PATH or the Dockerfile's in build/binutils/, and are skipped without them. Each test
+writes its results to results-TEST.json in the --out folder, build/firmware-tests by default, the
+decoder and the tests from startup on one file for each revision they run on. Exits with 1 when a
+case fails or a pinned total differs, and with 2 when --dumps names no folder.
 
 decoder, package, image and the tests from startup on keep the figures they pin in
 tests/firmware/pins/. --write-pins writes those files from the run in place of comparing with
@@ -33,7 +33,7 @@ from .common import Dumps
 REPOSITORY = pathlib.Path(__file__).resolve().parents[2]
 TESTS = ["decoder", "encoding", "scripts", "package", "authentication", "image", "startup", "idle", "locks",
          "scheduler", "messages", "loaders", "header", "tasks", "task5", "task6", "task8", "commands", "transfer",
-         "group_e", "sector", "sectordata", "buffer", "playback", "read"]
+         "group_e", "sector", "sectordata", "buffer", "playback", "read", "filesystem", "correction", "subcode"]
 
 
 def binutils():

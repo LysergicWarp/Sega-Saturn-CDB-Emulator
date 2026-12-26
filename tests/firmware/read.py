@@ -44,8 +44,8 @@ LEAD_IN = (point(0x41, 0x01, 150), point(0x01, 0x02, 20000), [0x04, 0x41, 0, 0xA
 class ReadBench(Bench):
     """A bench that keeps the message and the slot of each sector task 1 takes."""
 
-    def __init__(self, board):
-        super().__init__(board, "correction", STOPS)
+    def __init__(self, board, name="correction"):
+        super().__init__(board, name, STOPS)
         self.corrections = []
 
     def events(self):
@@ -195,22 +195,23 @@ def streaming(b, flags, cr4, count=5):
     require(b.bd.peek8(0x0F00025C) == flags and b.bd.peek16(0x0F000262) == cr4, "settings kept through startup and E0")
 
 
-# Task 1 held at the end of its first P pass, as when later sectors arrive while it corrects.
+# Task 1 held at the end of its first P pass, as when later sectors arrive while it corrects. A sector is
+# frame f's in mode 1, or s.
 
 def held(b):
     require(b.exit == FIRST_PASS and b.bd.peek32(CURRENT) == b.record(1), "task 1 at the end of its first P pass")
 
 
-def first_pass(b, f, status):
+def first_pass(b, f, status, s=None):
     b.frame(data(0x36, f))
-    b.dma0(raw(f, 1), status)
+    b.dma0(raw(f, 1) if s is None else s, status)
     b.deferred(at=FIRST_PASS)
     held(b)
 
 
-def held_sector(b, f, status):
+def held_sector(b, f, status, s=None):
     b.frame(data(0x36, f), FIRST_PASS)
-    b.dma0(raw(f, 1), status, FIRST_PASS)
+    b.dma0(raw(f, 1) if s is None else s, status, FIRST_PASS)
     held(b)
     b.deferred(at=FIRST_PASS)
     held(b)
@@ -520,12 +521,15 @@ def correction(b):
 
 # Subcode and the sector pulse.
 
-def subcode_play(b):
-    """04 turns the subcode on, 10 plays audio track 2 and the drive reports it."""
+def subcode_play(b, waiting=None):
+    """04 turns the subcode on, 10 plays audio track 2 and the drive reports it. waiting(b) runs while
+    the play waits for its drive command to go out."""
     settings(b, 0x02, 0xFFFF)
     startup(b)
     b.host(0x1080, 20000, 0x0080, 10)
     b.posted([0x06810004], "play")
+    if waiting:
+        waiting(b)
     b.sends(drive_command(0x06, 0, 0x4E, 0x20), PAUSED, "audio read from 20000")
     b.frame(qpos(0x34, 0x01, 2, 1, 20000, 20000))
     b.posted([0x05060005], "subcode on")

@@ -99,12 +99,13 @@ def both(value, size):
     return value.to_bytes(size, "little") + value.to_bytes(size, "big")
 
 
-def record(extent, length, flags, identifier):
-    """An ISO 9660 directory record: the extent and the data length, a date, the file flags, no
-    interleave, volume 1 and the identifier, padded to an even length."""
-    body = (b"\0" + both(extent, 4) + both(length, 4) + bytes([96, 1, 1, 0, 0, 0, 0, flags, 0, 0]) + both(1, 2)
+def record(extent, length, flags, identifier, unit=0, gap=0, system=b""):
+    """An ISO 9660 directory record: the extent and the data length, a date, the file flags, the
+    interleave's unit and gap, volume 1 and the identifier, padded to an even length, then the system
+    use field."""
+    body = (b"\0" + both(extent, 4) + both(length, 4) + bytes([96, 1, 1, 0, 0, 0, 0, flags, unit, gap]) + both(1, 2)
             + bytes([len(identifier)]) + identifier)
-    body += b"\0" * (len(body) % 2 == 0)
+    body += b"\0" * (len(body) % 2 == 0) + system
     return bytes([1 + len(body)]) + body
 
 
