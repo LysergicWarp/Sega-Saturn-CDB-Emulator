@@ -308,19 +308,26 @@ class Bench:
     def link(self, frame, at=IDLE):
         """One link frame from the fed drive: 13 strobes, each run back to the idle loop or the stop
         at, then the end of the last transfer. Returns the bytes the SH-1 sent."""
+        self.bd.drive_feed_link_frame(frame)
+        return self.transfers(13, at)
+
+    def transfers(self, n, at=IDLE, receive=True):
+        """The n transfers of the frame the drive was given, each run back to idle or the stop at,
+        then the end of the last one, with the receive interrupt unless receive is False. Returns the
+        bytes the SH-1 sent."""
         bd = self.bd
         mark = bd.log_count()
-        bd.drive_feed_link_frame(frame)
         require(bd.drive_turn() & 1, "frame started")
-        for k in range(1, 15):
+        for k in range(1, n + 2):
             start = bd.log_count()
             self.link_interrupted = bd.cpu()
             require(bd.link_step() == k, f"link step {k}")
             self.run({at})
-            require((STROBE if k <= 13 else RECEIVE) in self.interrupts(start),
-                    "strobe accepted" if k <= 13 else "receive accepted")
-            if k <= 13:
+            if k <= n:
+                require(STROBE in self.interrupts(start), "strobe accepted")
                 require(self.exit == at, f"0x{at:04x} after strobe {k}")
+            else:
+                require((RECEIVE in self.interrupts(start)) == receive, f"receive {'' if receive else 'not '}accepted")
         self.require_transfers(mark)
         return bd.link_sent()
 
@@ -373,12 +380,15 @@ class Bench:
         require(IRQ7 in self.interrupts(start) and self.exit == IDLE, "idle after IRQ7")
         self.returned(before, "IRQ7")
 
-    def deferred(self, at=IDLE):
-        """A deferred post: compare match B, then the tasks it wakes run to idle or the stop at."""
+    def deferred(self, at=IDLE, tcnt4=None):
+        """A deferred post: compare match B, then the tasks it wakes run to idle or the stop at. They
+        read TCNT4 as the match leaves it, or as tcnt4."""
         bd = self.bd
         require(bd.peek8(TIER4) & 2, "compare match B enabled")
         self.compare_interrupted, start = bd.cpu(), bd.log_count()
         bd.timer_compare(4, True)
+        if tcnt4 is not None:
+            bd.timer_counter(4, tcnt4)
         self.run({at})
         require(IMIB4 in self.interrupts(start) and self.exit == at, f"0x{at:04x} after the deferred post")
 
@@ -404,10 +414,10 @@ class Bench:
         require(DEI0 in self.interrupts(start) and self.exit == at, f"0x{at:04x} after DEI0")
         self.returned(before, "DEI0")
 
-    def sector(self, raw, status=0):
+    def sector(self, raw, status=0, tcnt4=None):
         """One raw sector: DEI0 returns to idle, then the deferred 05840010 reaches task 5."""
         self.dma0(raw, status)
-        self.deferred()
+        self.deferred(tcnt4=tcnt4)
 
     # DMA channel 1 and the data port.
 
@@ -475,15 +485,15 @@ def hex_messages(b):
     return [f"{m:08x}" for m in b.messages if m != REPORT]
 
 
-def run_test(context, test, cases, new, figures):
+def run_test(context, test, cases, new, figures, area=None):
     """A test's results on each revision it runs on. A case is its name, what its record says of its
     start, and a body, which gets the bench new(board) makes of a board at idle. figures(bench) gives
     what the test pins of a case beside its end and its instructions from idle. The totals are of the
-    area with the test's name."""
-    return [run_revision(context, test, revision, cases, new, figures) for revision in areas.REVISIONS]
+    area named, or of the one with the test's name."""
+    return [run_revision(context, test, revision, cases, new, figures, area or test) for revision in areas.REVISIONS]
 
 
-def run_revision(context, test, revision, cases, new, figures):
+def run_revision(context, test, revision, cases, new, figures, area):
     suite = Suite(f"{test}-{revision}")
     if revision not in context.dumps.roms:
         suite.skip(f"every case: needs {revision}.bin")
@@ -509,7 +519,7 @@ def run_revision(context, test, revision, cases, new, figures):
         pins.case(case, exitPc=f"{b.exit:08x}", instructions=b.bd.instructions - b.start, **figures(b))
         b.close()
     idle.close()
-    pcs = areas.pcs(areas.ranges(test))
+    pcs = areas.pcs(areas.ranges(area))
     pins.total("distinctPcs", len(covered & pcs))
     pins.total("unvisitedPcs", [f"{p:08x}" for p in sorted(pcs - covered)])
     pins.close()

@@ -1358,7 +1358,7 @@ has that name, as on Windows.
   image whose header names a disc extension and `--disc` on the command line, there also with an
   image that carries the bootstrap example as its extension.
 
-Twenty-two more run one area of the firmware's code each, with the events given by the test one at
+Twenty-five more run one area of the firmware's code each, with the events given by the test one at
 a time. A run is allowed its area's code, and the memory and the device registers that code writes,
 and each case's end and instruction count are pinned, with the area's instructions the cases
 reach. Two are special cases: `startup` is held to its code alone, and `idle` has no area and
@@ -1423,9 +1423,18 @@ are left out: part of their code is at other addresses.
   errors, lost and late frames and block starts out of place, task 2's decoding and `20` sending the
   packs, compared with a model after each frame. The model leaves out packs with a symbol of more
   than six bits: there one case takes the firmware's result and requires a failure.
+- `disc`: the disc check from `E0` to its result: the header scan, the four seeks with the drive's
+  answers at the limits the check accepts, and the ring's sectors against the logo in the ROM. The
+  positions and the logo comparison are compared with `ring.py`.
+- `extension`: a disc extension the test assembles, read from the disc, decoded and entered, or
+  turned away, its vector table and its task hook at work, kept through `04` and a failed request
+  and cleared by the next accepted disc.
+- `drive`: task 6 and the drive link: frames and single strobes with their errors, startup up to
+  the first pause, the messages and the drive's reports in each drive state, the TOC, the play
+  range and the status words.
 
 The run first names each dump that is missing or not the known one, then each test runs what the
-dumps there allow. The extension cases need the binutils `--extension` uses. Results go to
+dumps there allow. The cases with an extension need the binutils `--extension` uses. Results go to
 `build/firmware-tests/`. `DUMPS=DIR` takes the dumps from another folder and
 `TESTS="decoder encoding"` runs some of the tests. Without Make, `python -m tests.firmware` runs
 them on the library `build/` holds, however it was built, with `--dumps DIR`, `--out DIR` and the

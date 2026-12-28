@@ -65,6 +65,22 @@ class ReadBench(Bench):
         self.posted(messages, why)
 
 
+class RequestBench(ReadBench):
+    """A bench for the requests task 7 serves with reads of its own."""
+
+    def posted(self, messages, why):
+        """The messages posted since the last look, without task 5's own and what a read's sectors and
+        its stop post to task 6."""
+        self.posts[:] = [p for p in self.posts if p[1] >> 24 != 5 and p[1] not in (0x06050003, 0x06050001)]
+        super().posted(messages, why)
+
+    def taken(self, *messages):
+        """How many of the messages were posted since the last look, which leaves the others."""
+        n = len(self.posts)
+        self.posts[:] = [p for p in self.posts if p[1] not in messages]
+        return n - len(self.posts)
+
+
 # Sectors.
 
 def raw(fad, mode):
