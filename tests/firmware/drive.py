@@ -7,7 +7,8 @@
   that starts with its tray open, closing, without a disc or with an error.
 - Task 6 entered where it wakes with a message, on its stack, with the drive state, the flags and a
   report set in memory: the requests of task 7, the host, the sector buffer and task 5, the drive's
-  reports in every drive state, the TOC of one session and of more, and the ring seek.
+  reports in every drive state but the error state, the TOC of one session and of more, and the ring
+  seek.
 - The routines under them entered on their own: the staging of a command, the play range, the target
   and its track, the status words, the Q records, the periodic status with the pre-emphasis output, and
   the standby timer. Task 7 where it learns that the drive stopped.
@@ -72,6 +73,8 @@ NONE = MASK
 STANDBY_TIMER = 0x06060000
 # Task 6's routines the cases enter on their own.
 STAGE, STAGED_READ_END, STATUS, PAUSE_TIMER = 0x4148, 0x418C, 0x28B0, 0x4012
+# Where the standby timer is started, its time in r10 in units of 100 us.
+TIMER_START = 0x4038
 TRACK_OF_FRAME, STATUS_FROM_TARGET, STATUS_FROM_REPORT, STATUS_CODE, STATUS_RESET, STATUS_DELIVERED = (
     0x421E, 0x4300, 0x43C4, 0x44F4, 0x450A, 0x4558)
 RANGE_CHECK, TARGET_STORE, START_FRAME, TRACK_FRAME = 0x32C4, 0x3530, 0x3510, 0x326A
@@ -178,8 +181,16 @@ def set_report(b, report):
 
 
 class DriveBench(Bench):
+    """A bench that keeps the time each start of the standby timer asks for."""
+
     def __init__(self, board):
         super().__init__(board, "drive", STOPS)
+        self.standby_times = []
+
+    def events(self):
+        events = super().events()
+        events[TIMER_START] = lambda b: self.standby_times.append(b.cpu().r[10])
+        return events
 
     def reports(self, n):
         """n drive reports to task 6 since the last look, and nothing else posted."""
@@ -255,27 +266,31 @@ def comsync_low_within(b):
 
 def comsync_high_at_start(b):
     """COMSYNC high at a frame's first strobe: the handler writes no byte, and SCI0 sends the one TDR0
-    holds. The next frame carries the last packet again and the one after it the staged command."""
+    holds. The next frame carries the last command again and the one after it the staged one."""
+    last = b.stage(0x09000096, 0, 0xFF01)
+    require(b.link(wrong(AT_160)) == packet(last, 1), "a command sent")
     mark = b.bd.log_count()
     require(len(b.strobes([(True, 0x5A)], receive=False)) == 1, "one byte sent")
     require(not [e for e in b.device(mark) if e.kind == binding.LOG_WRITE and e.address == TDR0], "TDR0 not written")
     holds(b, count=0x80)
     command = b.stage(0x08000000, 0, 0xFF01)
-    require(b.link(wrong(AT_160)) == packet(NOTHING, 1), "the last packet again")
+    require(b.link(wrong(AT_160)) == packet(last, 1), "the last command again")
     holds(b, pending=1)
-    require(b.link(wrong(AT_160)) == packet(command, 1), "the command sent")
+    require(b.link(wrong(AT_160)) == packet(command, 1), "the staged command sent")
     holds(b, pending=0)
-    b.reports(2)
+    b.reports(3)
 
 
 def last_byte_repeats(b):
-    """A frame that ends with 01: the next one carries the same packet."""
-    b.link(wrong(AT_160, last=1))
+    """A frame that ends with 01: the next one carries the same command, and the one after it the staged
+    one."""
+    last = b.stage(0x08000000, 0, 0xFF01)
+    require(b.link(wrong(AT_160, last=1)) == packet(last, 1), "a command sent")
     holds(b, count=0x80)
     command = b.stage(0x09000096, 0, 0xFF01)
-    require(b.link(wrong(AT_160)) == packet(NOTHING, 1), "the last packet again")
+    require(b.link(wrong(AT_160)) == packet(last, 1), "the last command again")
     holds(b, pending=1)
-    require(b.link(wrong(AT_160)) == packet(command, 1), "the command sent")
+    require(b.link(wrong(AT_160)) == packet(command, 1), "the staged command sent")
     b.reports(3)
 
 
@@ -413,7 +428,8 @@ def entered(name, entry, given, now=None, command=NOTHING, posted=(), at=RETURN,
         give(b, given)
         set_registers(b.bd, **{"gbr": TASK6_GBR, **registers})
         b.clear_device()
-        b.call(entry, task, {at, TASK6_WAIT})
+        # A routine's return is no exit here, so that call checks the stack pointer there.
+        b.call(entry, task, {at, TASK6_WAIT} - {RETURN})
         require(b.exit == at, f"0x{at:04x}, at 0x{b.exit:04x}")
         holds(b, **now)
         require(b.staged() == command, f"staged {b.staged().hex()}")
@@ -542,7 +558,7 @@ for name, state, status, control, track, more, before, after, mpeg in (
         ("pre-emphasis-off-in-other-state", 5, 0x34, 0x11, 1, {}, 1, 0, 0),
         ("pre-emphasis-track-0", 6, 0x34, 0x11, 0, {}, 1, None, 0),
         ("pre-emphasis-without-position", 6, 0x30, 0x11, 1, {}, 0, 0, 0),
-        ("pre-emphasis-command-waiting", 6, 0x34, 0x11, 1, {"command_flags": 0x20}, 1, 1, 0),
+        ("pre-emphasis-command-waiting", 6, 0x34, 0x11, 1, {"command_flags": 0x20}, 0, 0, 0),
         ("pre-emphasis-mpeg-on", 5, 0x34, 0x01, 1, {}, 0, 1, 0x90),
         ("pre-emphasis-mpeg-off", 6, 0x34, 0x11, 1, {}, 1, 0, 0x10)):
     def output_before(b, report=(status, control, track, *bytes(8)), before=before, mpeg=mpeg):
@@ -606,11 +622,13 @@ entered("status-code-stored", STATUS_CODE, dict(status_1=0x0141410101000096, las
         dict(status_1=0x0341410101000096, last_status=1))
 entered("status-reset", STATUS_RESET, dict(last_status=1, last_q=1, host=2),
         dict(status_0=0x02FFFFFFFFFFFFFF, last_status=0, q_0=(1 << 96) - 1, last_q=0))
-for name, given, now, writes in (
-        ("standby-timer-default", dict(read_flags=0x01), dict(timer=STANDBY_TIMER, command_flags=0x40, read_flags=0), [0x10]),
-        ("standby-timer-30-seconds", dict(standby=30), dict(timer=STANDBY_TIMER, command_flags=0x40), []),
-        ("standby-timer-running", dict(command_flags=0x40), dict(command_flags=0x40), [])):
-    entered(name, PAUSE_TIMER, given, now, writes=writes)
+for name, given, now, writes, times in (
+        ("standby-timer-default", dict(read_flags=0x01), dict(timer=STANDBY_TIMER, command_flags=0x40, read_flags=0), [0x10],
+         [1800000]),
+        ("standby-timer-30-seconds", dict(standby=30), dict(timer=STANDBY_TIMER, command_flags=0x40), [], [300000]),
+        ("standby-timer-running", dict(command_flags=0x40), dict(command_flags=0x40), [], [])):
+    entered(name, PAUSE_TIMER, given, now, writes=writes,
+            check=lambda b, times=times: require(b.standby_times == times, f"timer started with {b.standby_times}"))
 
 # Task 7 told that the drive stopped: host status, disc state, read flags and what is left of the scan.
 for name, host, disc_state, read_flags, left, at, r0, gate, after in (
@@ -823,8 +841,8 @@ def reset_request(b):
 
 
 def after_restart(host, pauses):
-    """Task 6 goes on after the restart with what it kept on the stack: IPRB, IPRA, PR, GBR, r10 and
-    r9."""
+    """Task 6 goes on after the restart with what it kept on the stack: IPRC and IPRD, IPRA and IPRB, PR,
+    GBR, r10 and r9."""
     def body(b):
         bd = b.bd
         give(b, served(5, host=host, command_flags=0x08))

@@ -237,11 +237,11 @@ def attempt(b, word, ab, cd):
     return target
 
 
-def seeks(b, check, answers=PASSING, start=0):
-    """The seeks from number start on, each with the drive's answer. Returns whether the request goes on
-    to the sector check, or False from the seek that ends it."""
+def seeks(b, check, answers=PASSING):
+    """The four seeks, each with the drive's answer. Returns whether the request goes on to the sector
+    check, or False from the seek that ends it."""
     bd = b.bd
-    for i in range(start, 4):
+    for i in range(4):
         require(bd.peek8(0x0907ADCB) == 5 and bd.peek8(0x0907ADCF) == i and bd.peek32(0x0F0002BC) == check.targets[i],
                 f"seek {i} wanted")
         attempt(b, *answers[i])

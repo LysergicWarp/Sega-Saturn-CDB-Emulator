@@ -13,7 +13,7 @@
   board whose extension has neither, and both boards end the same outside the extension.
 - Pinned: where each case ends, its instructions from idle and the second board's, the interrupts
   accepted, the exceptions entered, the responses, VBR, the revision byte, the entries, how often task
-  6 woke with a message, the messages the hook saw and the IRQ6 the table counted, and the loaders'
+  6 woke with a message, how many messages the hook saw and IRQ6 the table counted, and the loaders'
   instructions the cases reach.
 """
 import pathlib
@@ -21,10 +21,10 @@ import pathlib
 from cdblock.extension import DISC_END, DISC_LOAD, assemble, elf_image, payload
 
 from . import areas
-from .bench import IRQ6, hex_words, msf, require, run_test, slot
+from .bench import IRQ6, REPORT, hex_words, msf, require, run_test, slot
 from .checks import IO
 from .common import EmulatorError, Suite
-from .disc_path import PASSING, Disc, DiscBench, checked, completed, deliver, read, request, scan, seeks
+from .disc_path import PASSING, PAUSED, Disc, DiscBench, checked, completed, deliver, read, request, scan, seeks
 from .read import mode2, raw
 
 PROBE = pathlib.Path(__file__).with_name("probe.s")
@@ -138,7 +138,7 @@ def entered(b, table=False):
     """The entry ran once, called by the loader in task 7 with interrupts masked and VBR set. The probe
     kept SR, SP, PR, VBR, the current task's record, r0 and r1."""
     c = b.probe.context
-    sr, sp, pr, vbr, _, task, r0, r1, count = (b.bd.peek32(c + 4 * i) for i in range(9))
+    sr, sp, pr, vbr, task, r0, r1, count = (b.bd.peek32(c + 4 * i) for i in range(8))
     require(b.entries == 1 and count == 1, "entered once")
     require(sr == 0xF0 and sp in TASK7_STACK and pr == CALLED_FROM, "SR f0, task 7's stack, PR in the loader")
     require(vbr == (b.probe.table if table else 0) and task == b.record(7), "VBR set before, task 7 current")
@@ -160,7 +160,7 @@ def hook_used(b):
 
 def table_used(b):
     n = b.irq6() - b.irq6_before
-    require(n > 0 and b.counted == n and b.bd.peek32(b.probe.context + 36) == n, f"{n} IRQ6 through the table")
+    require(n > 0 and b.counted == n and b.bd.peek32(b.probe.context + 32) == n, f"{n} IRQ6 through the table")
 
 
 # Two boards, one of them with an extension that has no table and no hook.
@@ -290,13 +290,15 @@ def through_restart(b, on):
     with_both(b, on)
     b.host(0x0401)
     require(b.visited(0x0D94), "the tasks restarted")
+    b.frame(PAUSED)
     b.host(0xE100)
     require(revision(b) == REVISION, "01 reports the revision")
 
 
 def restart_checked(b):
     both_kept(b)
-    require(b.hooked.count(0x06810000) == 1, "04's message through the hook")
+    require(b.hooked.count(0x06810000) == 1 and b.hooked[-2:] == [0x06810000, REPORT],
+            "04's message through the hook, and a drive report after the restart")
 
 
 def through_failed_request(b, on):

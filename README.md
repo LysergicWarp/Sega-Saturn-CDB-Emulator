@@ -1430,8 +1430,8 @@ are left out: part of their code is at other addresses.
   turned away, its vector table and its task hook at work, kept through `04` and a failed request
   and cleared by the next accepted disc.
 - `drive`: task 6 and the drive link: frames and single strobes with their errors, startup up to
-  the first pause, the messages and the drive's reports in each drive state, the TOC, the play
-  range and the status words.
+  the first pause, the messages, the drive's reports in each drive state but the error state, the
+  TOC, the play range and the status words.
 
 The run first names each dump that is missing or not the known one, then each test runs what the
 dumps there allow. The cases with an extension need the binutils `--extension` uses. Results go to

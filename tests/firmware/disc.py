@@ -39,7 +39,7 @@ TASK6_END = 0x2B1E
 # Task 13 with the sector lock taken for a copy.
 COPYING = 0x7250
 # The diagnostic trap, and task 7's two releases of the sector lock at a request's start.
-DIAGNOSTIC_TRAP, RELEASES = (0x1BF8, 0x1BFE), (0x864C, 0x8D96)
+DIAGNOSTIC_TRAP, RELEASES = 0x1BF8, (0x864C, 0x8D96)
 TCNT4 = 0x05FFFF36
 
 
@@ -52,7 +52,7 @@ class CheckBench(DiscBench):
 
     def events(self):
         events = super().events()
-        events[DIAGNOSTIC_TRAP[0]] = lambda b: self.diagnostics.append((b.cpu().r[0], b.peek8(b.peek32(CURRENT))))
+        events[DIAGNOSTIC_TRAP] = lambda b: self.diagnostics.append((b.cpu().r[0], b.peek8(b.peek32(CURRENT))))
         for pc in RELEASES:
             events[pc] = lambda b, pc=pc: self.releases.append((pc, b.cpu().r[11]))
         return events
@@ -160,22 +160,23 @@ def disc_gone(b):
 
 
 def same_maker(b):
-    """A disc with the product number SEGASYSTEM passes. The next one from its maker is accepted at its
-    header, and one from another maker goes on to the seeks."""
+    """A disc with the product number SEGASYSTEM passes. One from another maker goes on to the seeks and
+    fails there, and then one from the first maker is accepted at its header."""
     bd = b.bd
     system = Disc(maker=b"SEGA TP ", product=b"SEGASYSTEM")
     checked(b, system)
     require(bd.peek8(0x0F0002F9) == 1 and bd.peek8(0x0F0002F8) == 0 and bd.peek(0x0F0002F0, 8) == system.maker,
             "ID gate open, maker's ID kept")
     completed(b, 0x0104, True)
-    accepted_at_header(b, Disc(maker=b"SEGA TP "))
-    require(b.visited(0x882E) and b.host(0xE100) == [0, 0x0104, 0, 0], "E1 reports the result")
     another = Disc()
     request(b, another)
-    deliver(b, header(another, 150))
-    b.host(0xE100)
-    require(bd.peek8(0x0907ADCB) == 5, "disc state 5")
-    b.posted([0x06070001, 0x06070004], "header recognized, first seek")
+    check = scan(b, another, 0x0145)
+    require(not seeks(b, check, [PASSING[0], (0x1013, 0, 0), *PASSING[2:]]), "the request ends at seek 1")
+    completed(b, 0x0103, False)
+    require(not b.visited(0x882E), "the maker's ID not matched")
+    accepted_at_header(b, Disc(maker=b"SEGA TP "))
+    require(b.visited(0x882E), "the maker's ID matched")
+    require(b.host(0xE100) == [0, 0x0104, 0, 0], "E1 reports the result")
 
 
 def any_maker(b):
@@ -258,7 +259,6 @@ def lock_held_at_start(b):
     after that its first release names no lock: diagnostic 1, and task 7 keeps the lock. The next
     acquire is diagnostic 10, its release frees the lock and the request goes on to its end."""
     bd = b.bd
-    bd.add_code_range(*DIAGNOSTIC_TRAP)
     put(b, 2, [words(0x5A00)])
     startup(b, Disc())
     b.host(0x6503, 0, 0x0200, 1, at=COPYING)
@@ -390,7 +390,8 @@ for name, *fields in (
         ("seek-1-difference-19", 1, 0x1000, 0x1013, 0, 0, False),
         ("seek-1-difference-minus-18", 1, 0x1000, 0x0FEE, 0, 0, True),
         ("seek-1-difference-minus-19", 1, 0x1000, 0x0FED, 0, 0, False),
-        ("seek-1-kept-word-negative", 1, 0xFFF0, 0x0004, 0, 0, False),
+        # The kept word is sign-extended and the new one is not, so equal words are far apart.
+        ("seek-1-kept-word-negative", 1, 0xFFF0, 0xFFF0, 0, 0, False),
         ("seek-2-bytes-at-half", 2, 0, 0x2000, 0x6130, 0x8140, True),
         ("seek-2-byte-b-below-half", 2, 0, 0x2000, 0x612F, 0x8140, False),
         ("seek-2-byte-d-below-half", 2, 0, 0x2000, 0x6130, 0x813F, False),

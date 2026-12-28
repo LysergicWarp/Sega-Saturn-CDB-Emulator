@@ -49,18 +49,16 @@ probe_entry:
     mov.l   r3,@(8,r2)              ! +8 PR
     stc     vbr,r3
     mov.l   r3,@(12,r2)             ! +12 VBR
-    stc     gbr,r3
-    mov.l   r3,@(16,r2)             ! +16 GBR
     mov.l   entry_current,r3
     mov.l   @r3,r3
-    mov.l   r3,@(20,r2)             ! +20 the current task's record
-    mov.l   r0,@(24,r2)             ! +24 r0
-    mov.l   r1,@(28,r2)             ! +28 r1
-    mov.l   @(32,r2),r3
+    mov.l   r3,@(16,r2)             ! +16 the current task's record
+    mov.l   r0,@(20,r2)             ! +20 r0
+    mov.l   r1,@(24,r2)             ! +24 r1
+    mov.l   @(28,r2),r3
     add     #1,r3
-    mov.l   r3,@(32,r2)             ! +32 the entry's calls
+    mov.l   r3,@(28,r2)             ! +28 the entry's calls
     mov     #0,r3
-    mov.l   r3,@(36,r2)             ! +36 the IRQ6 through the table
+    mov.l   r3,@(32,r2)             ! +32 the IRQ6 through the table
     mov.l   entry_log,r5
     mov.l   r3,@r5
     stc     vbr,r5
@@ -133,9 +131,9 @@ probe_irq6:
     mov.l   r0,@-r15
     mov.l   r1,@-r15
     mov.l   irq6_context,r0
-    mov.l   @(36,r0),r1
+    mov.l   @(32,r0),r1
     add     #1,r1
-    mov.l   r1,@(36,r0)
+    mov.l   r1,@(32,r0)
     mov.l   @r15+,r1
     mov.l   irq6_rom_vector,r0
     mov.l   @r0,r0
