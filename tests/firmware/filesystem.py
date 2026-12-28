@@ -19,7 +19,7 @@
 """
 from .bench import HIRQ, IDLE, drive_command, hex_words, partition, point, qpos, require, run_test
 from .filesystem_model import DATA, FILES, RECORD, RECORDS, ROOT, flat, two_sessions, wide, xa
-from .read import PAUSED, ReadBench, data
+from .read import PAUSED, RequestBench, data
 from .state import set_registers
 
 FLAT, WIDE, XA, SESSIONS = flat(), wide(), xa(), two_sessions()
@@ -39,24 +39,12 @@ ALL = 0xFFFFFF
 DESCRIPTOR, READ_ROOT, CHANGE, READ_FILE, READ_ON, SKIP = 1, 2, 3, 5, 0x14, 0x34
 
 
-class FileSystemBench(ReadBench):
+class FileSystemBench(RequestBench):
     """A bench that keeps the drive's report where it pauses."""
 
     def __init__(self, board):
         super().__init__(board, "filesystem")
         self.paused = PAUSED
-
-    def posted(self, messages, why):
-        """The messages posted since the last look, without task 5's own and what a read's sectors and
-        its stop post to task 6."""
-        self.posts[:] = [p for p in self.posts if p[1] >> 24 != 5 and p[1] not in (0x06050003, 0x06050001)]
-        super().posted(messages, why)
-
-    def taken(self, *messages):
-        """How many of the messages were posted since the last look, which leaves the others."""
-        n = len(self.posts)
-        self.posts[:] = [p for p in self.posts if p[1] not in messages]
-        return n - len(self.posts)
 
 
 # The drive and its sectors.
