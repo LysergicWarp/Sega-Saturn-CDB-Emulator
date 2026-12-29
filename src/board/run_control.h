@@ -79,8 +79,8 @@ class RunControl
         return std::nullopt;
     }
 
-    // Once declared, an instruction outside the code ranges and a CPU write outside the write
-    // areas fail the strict checks.
+    // Once declared, an instruction outside the code ranges and a write of the CPU or the DMAC
+    // outside the write areas fail the strict checks.
     void add_code_range(uint32_t start, uint32_t end);
     void add_write_area(uint32_t start, uint32_t end);
     void clear_checks();

@@ -1,7 +1,11 @@
 // SH7034 on-chip modules: a DMA channel stepping to its end interrupt, the DMAC after a failed
-// transfer and its registers' access sizes, reset values, an ITU compare match and overflow, and
-// the ITU counting on the board's clock.
+// transfer and its registers' access sizes, its units in watched ranges and against the write areas,
+// reset values, an ITU compare match and overflow, and the ITU counting on the board's clock.
 #include "test.h"
+
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 
 namespace
 {
@@ -85,6 +89,204 @@ void dmac_access_sizes()
     // Lenient, the byte is read and the violation logged.
     cdblock_set_lenient(b, 1);
     CHECK(cdblock_bus_read(b, 0x05ffff4b, 1, &value) == 0 && b.log(CDBLOCK_LOG_VIOLATION).size() == 1);
+}
+
+// Whether a watch's entry has this address, value, size and text.
+bool is_access(const cdblock_log_entry &e, uint32_t address, uint32_t value, uint32_t size, const char *text)
+{
+    return e.address == address && e.value == value && e.size == size && std::string(e.text) == text;
+}
+
+// Sets channel 2 to move count words from source to destination on an auto-request, in dual address
+// mode with both addresses incremented. DME starts it.
+void set_channel2(const Board &b, uint32_t source, uint32_t destination, uint32_t count)
+{
+    b.write(0x05ffff48, 2, 0x0000);      // DMAOR: DME off
+    b.read(0x05ffff6e, 2);               // TE clears only after it reads 1
+    b.write(0x05ffff60, 4, source);      // SAR2
+    b.write(0x05ffff64, 4, destination); // DAR2
+    b.write(0x05ffff6a, 2, count);       // TCR2
+    b.write(0x05ffff6e, 2, 0x5c09);      // CHCR2: both incremented, auto-request, words, DE
+}
+
+// The same, started by the caller. Returns what the write that starts it returns.
+int copy_words(const Board &b, uint32_t source, uint32_t destination, uint32_t count)
+{
+    set_channel2(b, source, destination, count);
+    return cdblock_bus_write(b, 0x05ffff48, 2, 0x0001); // DMAOR: DME
+}
+
+// Reads 0x0f000300, starts the DMAC, and writes what it read to 0x0f000200. Returns the address of
+// the instruction that starts the DMAC.
+uint32_t dma_program(Program &p)
+{
+    p.li(1, 0x0f000300);
+    p.load_l(1, 2);
+    const uint32_t start = p.here() + 4;
+    p.poke_w(0x05ffff48, 0x0001); // DMAOR: DME, after two loads
+    p.li(1, 0x0f000200);
+    p.store_l(2, 1);
+    p.loop();
+    p.pool();
+    return start;
+}
+
+const uint8_t dma_words[6] = {0x12, 0x34, 0x56, 0x78, 0x9a, 0xbc};
+
+void dma_watched_sector()
+{
+    // Each of a sector's words in the watched range logs one write, the two past it none.
+    Program p;
+    p.loop();
+    Board b(p);
+    cdblock_add_watch(b, 0x09002000, 0x09002008);
+    arm_channel0(b);
+    const uint8_t sector[12] = {1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12};
+    CHECK(cdblock_decoder_load(b, sector, sizeof sector, 0) == 0 && cdblock_decoder_transfer(b) == 6);
+    CHECK(b.peek(0x09002008, 4) == 0x090a0b0c);
+    const auto writes = b.log(CDBLOCK_LOG_DMA_WRITE);
+    CHECK(writes.size() == 4 && b.log(CDBLOCK_LOG_DMA_READ).empty());
+    for (uint32_t i = 0; i < writes.size(); ++i)
+        CHECK(is_access(writes[i], 0x09002000 + 2 * i, (2 * i + 1) << 8 | (2 * i + 2), 2, "channel 0"));
+    CHECK(b.log(CDBLOCK_LOG_WRITE).empty());
+}
+
+void dma_watched_host_transfer()
+{
+    Program p;
+    p.loop();
+    const uint16_t in[2] = {0xabcd, 0x1234};
+    {
+        // From the host: a write a word.
+        Board b(p);
+        cdblock_add_watch(b, 0x09001000, 0x09001004);
+        b.write(0x05ffff54, 4, 0x09001000); // DAR1
+        b.write(0x05ffff5a, 2, 2);          // TCR1
+        b.write(0x05ffff5e, 2, 0x4369);     // CHCR1: from the device to memory, words, DE
+        b.write(0x05ffff48, 2, 0x0001);     // DMAOR: DME
+        CHECK(cdblock_host_transfer(b, 2, in, nullptr) == 2);
+        const auto writes = b.log(CDBLOCK_LOG_DMA_WRITE);
+        CHECK(writes.size() == 2 && b.log(CDBLOCK_LOG_DMA_READ).empty());
+        CHECK(writes.size() == 2 && is_access(writes[0], 0x09001000, 0xabcd, 2, "channel 1") &&
+              is_access(writes[1], 0x09001002, 0x1234, 2, "channel 1"));
+    }
+    {
+        // To the host: a read a word.
+        Board b(p);
+        cdblock_add_watch(b, 0x09001000, 0x09001004);
+        cdblock_poke(b, 0x09001000, dma_words, 4);
+        b.write(0x05ffff50, 4, 0x09001000); // SAR1
+        b.write(0x05ffff5a, 2, 2);          // TCR1
+        b.write(0x05ffff5e, 2, 0x1269);     // CHCR1: from memory to the device, words, DE
+        b.write(0x05ffff48, 2, 0x0001);     // DMAOR: DME
+        uint16_t out[2] = {};
+        CHECK(cdblock_host_transfer(b, 2, nullptr, out) == 2 && out[0] == 0x1234 && out[1] == 0x5678);
+        const auto reads = b.log(CDBLOCK_LOG_DMA_READ);
+        CHECK(reads.size() == 2 && b.log(CDBLOCK_LOG_DMA_WRITE).empty());
+        CHECK(reads.size() == 2 && is_access(reads[0], 0x09001000, 0x1234, 2, "channel 1") &&
+              is_access(reads[1], 0x09001002, 0x5678, 2, "channel 1"));
+    }
+    {
+        // A byte unit logs the byte that reaches memory.
+        Board b(p);
+        cdblock_add_watch(b, 0x09001000, 0x09001004);
+        b.write(0x05ffff54, 4, 0x09001000); // DAR1
+        b.write(0x05ffff5a, 2, 1);          // TCR1
+        b.write(0x05ffff5e, 2, 0x4361);     // CHCR1: from the device to memory, bytes, DE
+        b.write(0x05ffff48, 2, 0x0001);     // DMAOR: DME
+        CHECK(cdblock_host_transfer(b, 1, in, nullptr) == 1);
+        const auto writes = b.log(CDBLOCK_LOG_DMA_WRITE);
+        CHECK(writes.size() == 1 && is_access(writes[0], 0x09001000, b.peek(0x09001000, 1), 1, "channel 1"));
+    }
+}
+
+void dma_watched_dual_address()
+{
+    {
+        // The unit's read and then its write, between the accesses of the CPU that starts it.
+        Program p;
+        const uint32_t start = dma_program(p);
+        Board b(p);
+        cdblock_add_watch(b, 0x0f000300, 0x0f000304);
+        cdblock_add_watch(b, 0x0f000200, 0x0f000204);
+        cdblock_poke(b, 0x0f000300, dma_words, 4);
+        set_channel2(b, 0x0f000300, 0x0f000200, 1);
+        CHECK(b.run(20) == CDBLOCK_EXIT_BUDGET && cdblock_log_count(b) == 4);
+        cdblock_log_entry e[4] = {};
+        for (size_t i = 0; i < 4; ++i)
+            CHECK(cdblock_log_get(b, i, &e[i]) == 0);
+        CHECK(e[0].kind == CDBLOCK_LOG_READ && is_access(e[0], 0x0f000300, 0x12345678, 4, ""));
+        CHECK(e[1].kind == CDBLOCK_LOG_DMA_READ && is_access(e[1], 0x0f000300, 0x1234, 2, "channel 2"));
+        CHECK(e[2].kind == CDBLOCK_LOG_DMA_WRITE && is_access(e[2], 0x0f000200, 0x1234, 2, "channel 2"));
+        CHECK(e[1].pc == start && e[2].pc == start);
+        CHECK(e[3].kind == CDBLOCK_LOG_WRITE && is_access(e[3], 0x0f000200, 0x12345678, 4, ""));
+    }
+    // Each side is logged where a watch covers it.
+    Program p;
+    p.loop();
+    Board b(p);
+    cdblock_poke(b, 0x0f000300, dma_words, 4);
+    cdblock_add_watch(b, 0x0f000300, 0x0f000304);
+    CHECK(copy_words(b, 0x0f000300, 0x0f000200, 2) == 0);
+    CHECK(b.log(CDBLOCK_LOG_DMA_READ).size() == 2 && cdblock_log_count(b) == 2);
+    cdblock_clear_watches(b);
+    cdblock_add_watch(b, 0x0f000200, 0x0f000204);
+    CHECK(copy_words(b, 0x0f000300, 0x0f000200, 2) == 0);
+    CHECK(b.log(CDBLOCK_LOG_DMA_WRITE).size() == 2 && cdblock_log_count(b) == 4);
+    // The address is compared as the DMAC used it, so a write through a mirror logs nothing, and
+    // neither does a unit outside the watch.
+    CHECK(copy_words(b, 0x0f000302, 0x0ffff200, 1) == 0 && b.peek(0x0f000200, 2) == 0x5678);
+    CHECK(copy_words(b, 0x0f000300, 0x0f000204, 2) == 0 && b.peek(0x0f000204, 4) == 0x12345678);
+    CHECK(cdblock_log_count(b) == 4);
+}
+
+void dma_write_areas()
+{
+    Program p;
+    dma_program(p);
+    Board b(p);
+    cdblock_poke(b, 0x0f000300, dma_words, 6);
+    cdblock_add_write_area(b, 0x0f000200, 0x0f000204);
+    CHECK(copy_words(b, 0x0f000300, 0x0f000200, 2) == 0 && b.peek(0x0f000200, 4) == 0x12345678);
+    // The third word is outside, and does not reach the RAM.
+    CHECK(copy_words(b, 0x0f000300, 0x0f000200, 3) == -1);
+    CHECK(contains(b.error(), "2-byte write outside the declared areas at 0x0f000204") && b.peek(0x0f000204, 2) == 0);
+    // The buffer as well.
+    CHECK(cdblock_reset(b) == 0 && copy_words(b, 0x0f000300, 0x09002000, 1) == -1);
+    CHECK(contains(b.error(), "outside the declared areas at 0x09002000"));
+    // In a run it ends the run.
+    CHECK(cdblock_reset(b) == 0);
+    set_channel2(b, 0x0f000300, 0x0f000204, 1);
+    CHECK(b.run(20) == CDBLOCK_EXIT_ERROR && contains(b.error(), "outside the declared areas at 0x0f000204"));
+    // The caller's own writes are not held to the areas.
+    CHECK(cdblock_reset(b) == 0 && cdblock_bus_write(b, 0x0f000204, 2, 0) == 0);
+    // Lenient, the write goes on and is logged as a violation.
+    cdblock_set_lenient(b, 1);
+    CHECK(copy_words(b, 0x0f000300, 0x0f000200, 3) == 0 && b.peek(0x0f000204, 2) == 0x9abc);
+    const auto violations = b.log(CDBLOCK_LOG_VIOLATION);
+    CHECK(violations.size() == 1 && contains(violations[0].text, "outside the declared areas at 0x0f000204"));
+}
+
+void dma_kinds_left_out()
+{
+    // With the two kinds left out the log keeps none of them, and the trace still has them.
+    Program p;
+    p.loop();
+    Board b(p);
+    const std::string path = (std::filesystem::temp_directory_path() / "cdblock-dma-kinds-trace.txt").string();
+    CHECK(cdblock_trace_open(b, path.c_str()) == 0);
+    cdblock_log_kinds(b, ~(1u << CDBLOCK_LOG_DMA_READ | 1u << CDBLOCK_LOG_DMA_WRITE));
+    cdblock_poke(b, 0x0f000300, dma_words, 2);
+    cdblock_add_watch(b, 0x0f000200, 0x0f000304);
+    CHECK(copy_words(b, 0x0f000300, 0x0f000200, 1) == 0 && b.peek(0x0f000200, 2) == 0x1234);
+    cdblock_trace_close(b);
+    CHECK(cdblock_log_count(b) == 0);
+    std::ifstream file(path);
+    const std::string trace((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+    file.close();
+    std::filesystem::remove(path);
+    CHECK(contains(trace, "# log 22 0f000300 00001234 channel 2"));
+    CHECK(contains(trace, "# log 23 0f000200 00001234 channel 2"));
 }
 
 void reset_values()
@@ -517,6 +719,11 @@ const std::vector<Test> sh7034_tests = {
     {"DMA channel 0 sector", dma0_sector},
     {"DMA after a fault and a reset", dma_after_fault},
     {"DMAC access sizes", dmac_access_sizes},
+    {"DMA channel 0 in a watched range", dma_watched_sector},
+    {"DMA channel 1 in a watched range", dma_watched_host_transfer},
+    {"a dual address DMA unit between watched ranges", dma_watched_dual_address},
+    {"DMA writes against the write areas", dma_write_areas},
+    {"log: the DMA kinds left out", dma_kinds_left_out},
     {"reset values", reset_values},
     {"timer compare", timer_compare},
     {"timer overflow", timer_overflow},

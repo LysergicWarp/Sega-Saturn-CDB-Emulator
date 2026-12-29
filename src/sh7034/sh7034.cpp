@@ -1092,18 +1092,18 @@ void Sh7034::dma_unit(unsigned n, unsigned rs, uint16_t *device)
     if (rs == chcr::RS_DREQ_FROM_MEMORY)
     {
         // Single address, from memory to the device with DACK. DM does not apply.
-        *device = uint16_t(board->dma_read(source, size));
+        *device = uint16_t(board->dma_read(source, size, n));
         step(sm, c.sar);
     }
     else if (rs == chcr::RS_DREQ_TO_MEMORY)
     {
         // Single address, from the device with DACK to memory. SM does not apply.
-        board->dma_write(destination, size, *device);
+        board->dma_write(destination, size, size == 2 ? *device : *device & 0xffu, n);
         step(dm, c.dar);
     }
     else
     {
-        board->dma_write(destination, size, board->dma_read(source, size));
+        board->dma_write(destination, size, board->dma_read(source, size, n), n);
         step(sm, c.sar);
         step(dm, c.dar);
     }

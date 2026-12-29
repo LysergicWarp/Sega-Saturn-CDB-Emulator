@@ -40,6 +40,8 @@ static_assert(uint32_t(LogKind::DriveAudio) == CDBLOCK_LOG_DRIVE_AUDIO);
 static_assert(uint32_t(LogKind::LinkStrobe) == CDBLOCK_LOG_LINK_STROBE);
 static_assert(uint32_t(LogKind::InterruptRequest) == CDBLOCK_LOG_INTERRUPT_REQUEST);
 static_assert(uint32_t(LogKind::InterruptMask) == CDBLOCK_LOG_INTERRUPT_MASK);
+static_assert(uint32_t(LogKind::DmaRead) == CDBLOCK_LOG_DMA_READ);
+static_assert(uint32_t(LogKind::DmaWrite) == CDBLOCK_LOG_DMA_WRITE);
 static_assert(int(cdblock::Drive::Kind::Silent) == CDBLOCK_DRIVE_SILENT);
 static_assert(int(cdblock::Drive::Kind::Fed) == CDBLOCK_DRIVE_FED);
 static_assert(int(cdblock::Drive::Kind::Disc) == CDBLOCK_DRIVE_DISC);

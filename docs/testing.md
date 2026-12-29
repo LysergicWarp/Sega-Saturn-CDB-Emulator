@@ -197,7 +197,7 @@ Host commands, data, discs and the drive:
 | Test | What it runs |
 | --- | --- |
 | `commands` | A host command through IRQ6's handler: `ff`, `05`, `00` with each form of the status, IRQ6 against the mask, and the handler's message post |
-| `transfer` | The TOC through `02` and the Q record through `20` over DMA channel 1 with `06` ending the transfer, and sectors put with `64` and got with `61` at each sector length, with `62` deleting sectors under a transfer |
+| `transfer` | The TOC through `02` and the Q record through `20` over DMA channel 1 with `06` ending the transfer, and sectors put with `64` and got with `61` at each sector length, with `62` deleting sectors under a transfer, and the log of a put into a watched buffer |
 | `group_e` | `E0`, `E1` and `E2` from the idle state and with the drive's status, the TOC and the card's flags set, task 7's part of the disc check up to its sectors, its timeout, tasks 7 and 9's dispatches, and the timer services on ITU4 |
 | `sector` | A sector's delivery through the filters, the decoder queue, the slots of a partition, their release, the free pool and the connections, and task 6's ring seek reports and message dispatch, each routine entered on its own |
 | `sectordata` | The sector lengths `60` sets, `61` to `64` through task 12, the checks each makes on a request, and the handlers groups 6 and 7 lead to |

@@ -138,12 +138,18 @@ typedef struct cdblock_cpu
  *   interrupt, after its CDBLOCK_LOG_INTERRUPT.
  * - A reset, which sets the mask to 15, cdblock_set_cpu and cdblock_state_load log nothing. */
 #define CDBLOCK_LOG_INTERRUPT_MASK 21
+/* A DMA unit's read and its write in a watched range: address, size, value, with the channel in
+ * text as "channel 1". A dual address unit logs its read and its write, each where a watch covers
+ * it. A single address unit has the one at its memory address. */
+#define CDBLOCK_LOG_DMA_READ 22
+#define CDBLOCK_LOG_DMA_WRITE 23
 
 typedef struct cdblock_log_entry
 {
     /* pc: the instruction executing when the entry was made. Entries made between instructions
      * carry the last one executed: interrupts and exceptions entered, the card's timed requests,
-     * and events the caller raised between runs. */
+     * and events the caller raised between runs. A DMA unit's entries carry the one executing as
+     * the unit moves, or the last one executed. It need not be the one that set the channel up. */
     uint32_t kind, pc, address, value;
     uint32_t size;        /* bytes, for watched accesses */
     uint64_t instruction; /* instructions executed since reset */
@@ -253,8 +259,8 @@ CDBLOCK_EXPORT int cdblock_bus_write(cdblock_board *board, uint32_t address, uns
 
 /* Checks. The checks that are always on fail the board. The strict checks fail it too unless
  * lenient is set, which logs each as CDBLOCK_LOG_VIOLATION and lets the run go on. Code ranges and
- * write areas are [start, end), and with none declared that check is off. docs/embedding.md, Checks,
- * lists the checks.
+ * write areas are [start, end), and with none declared that check is off. The write areas hold the
+ * writes of the CPU and of DMA units. docs/embedding.md, Checks, lists the checks.
  *
  * Exceptions keep the SH7034's vectors: 4 and 6 for illegal instructions, 9 and 10 for CPU and DMA
  * address errors, and 12 for the user break interrupt at level 15. Undefined code is refused at the
@@ -265,8 +271,9 @@ CDBLOCK_EXPORT int cdblock_add_code_range(cdblock_board *board, uint32_t start, 
 CDBLOCK_EXPORT int cdblock_add_write_area(cdblock_board *board, uint32_t start, uint32_t end);
 CDBLOCK_EXPORT void cdblock_clear_checks(cdblock_board *board);
 
-/* Watches: CPU accesses overlapping [start, end) are logged as CDBLOCK_LOG_READ and _WRITE, by
- * the address as the CPU used it. */
+/* Watches: accesses overlapping [start, end) are logged, the CPU's as CDBLOCK_LOG_READ and _WRITE
+ * and a DMA unit's as CDBLOCK_LOG_DMA_READ and _DMA_WRITE, by the address as the CPU or the DMAC
+ * used it. The caller's own, through cdblock_bus_read and cdblock_bus_write, are not. */
 CDBLOCK_EXPORT int cdblock_add_watch(cdblock_board *board, uint32_t start, uint32_t end);
 CDBLOCK_EXPORT void cdblock_clear_watches(cdblock_board *board);
 

@@ -8,9 +8,12 @@ data layer.
   partition, at each sector length 60 sets and for each sector mode. 62 deletes sectors under a
   transfer, which ends it early or loses its connection.
 - 06 during a put copies the words the host left in the FIFO, into the slot and on into the next.
+- With the buffer RAM watched, the log has each word of a put as DMA channel 1's write.
 - Pinned: where each case ends, its instructions from idle, the words moved to the host and taken
   from the FIFO and the responses, and the area's instructions the cases reach.
 """
+from cdblock import binding
+
 from .bench import (CHCR1, HIRQ, IDLE, SAR1, TCR1, Bench, hex_words, msf, partition, point, pool, qpos, require, run_test,
                     slot)
 from .checks import STOPS as SETUP_STOPS
@@ -255,6 +258,23 @@ def put_sectors(b):
             and b.words(slot(run[1]) + 24, 0x400) == second, "both slots in partition 1")
 
 
+def put_watched(b):
+    """A put through filter 1 with the whole buffer RAM watched: the log has the sector's 0x400 words
+    as channel 1's writes, in order, and no write of the CPU's among their addresses."""
+    bd = b.bd
+    first = slot(pool(b, 1)[0]) + 24
+    sector = words(0x4000)
+    bd.add_watch(0x09000000, 0x09080000)
+    start = bd.log_count()
+    put(b, 1, [sector])
+    writes = [(e.address, e.value, e.size, e.text) for e in bd.log(binding.LOG_DMA_WRITE, start)]
+    require(writes == [(first + 2 * i, w, 2, "channel 1") for i, w in enumerate(sector)],
+            f"channel 1's 0x400 writes in the log, {len(writes)} there")
+    require(not bd.log(binding.LOG_DMA_READ, start), "no DMA read in the log")
+    require(not [e for e in bd.log(binding.LOG_WRITE, start) if first <= e.address < first + 0x800],
+            "no CPU write in the sector's words")
+
+
 def put_sector_lengths(b):
     """Put sector lengths 1, 2 and 3, one slot each through filter 0."""
     for length, offset, count in ((1, 16, 0x490), (2, 12, 0x492), (3, 0, 0x498)):
@@ -379,6 +399,7 @@ CASES = [
     ("put-then-get-by-mode", put_then_get_by_mode),
     ("get-sector-lengths", get_sector_lengths),
     ("put-sectors", put_sectors),
+    ("put-watched", put_watched),
     ("put-sector-lengths", put_sector_lengths),
     ("put-end-copies-into-next-slot", put_end_copies_into_next_slot),
     ("put-end-copies-six", put_end_copies(8, 6)),

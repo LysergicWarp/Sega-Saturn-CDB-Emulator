@@ -239,13 +239,13 @@ class Board final : public Sh1Port, public DrivePort
     {
         return pipeline_.decoding();
     }
-    uint32_t dma_read(uint32_t address, unsigned size)
+    uint32_t dma_read(uint32_t address, unsigned size, unsigned channel)
     {
-        return load(address, size, Master::Dma);
+        return load(address, size, Master::Dma, channel);
     }
-    void dma_write(uint32_t address, unsigned size, uint32_t value)
+    void dma_write(uint32_t address, unsigned size, uint32_t value, unsigned channel)
     {
-        store(address, size, value, Master::Dma);
+        store(address, size, value, Master::Dma, channel);
     }
     // A device moved an event that advance runs: SCI0's transfer end, SCI1's transmitter, the
     // serial line's far end or the drive's next action. advance then finds the next one again. The
@@ -428,8 +428,11 @@ class Board final : public Sh1Port, public DrivePort
     std::string fault_text;
     Exit exit_reason = Exit::Error;
 
-    uint32_t load(uint32_t address, unsigned size, Master master);
-    void store(uint32_t address, unsigned size, uint32_t value, Master master);
+    // channel is the DMAC's, for its accesses alone.
+    uint32_t load(uint32_t address, unsigned size, Master master, unsigned channel = 0);
+    void store(uint32_t address, unsigned size, uint32_t value, Master master, unsigned channel = 0);
+    // Logs an access of the CPU or the DMAC in a watched range.
+    void log_access(bool write, uint32_t address, unsigned size, uint32_t value, Master master, unsigned channel);
     // The address an access goes to: a CPU access on an address error raises it (Table 4.5).
     uint32_t aligned(uint32_t address, unsigned size, Master master, const char *what);
     void address_fault(Master master, const std::string &text);
