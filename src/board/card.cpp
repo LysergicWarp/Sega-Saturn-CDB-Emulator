@@ -21,7 +21,7 @@ constexpr uint32_t STATUS = 0x100000, PICTURE = 0x100006, VIDEO_PORT = 0x10001e,
 // The card memory's commands, named by what the firmware moves with them. The CD block's card
 // memory check (check 4) fills the memory, reads a group back from each quarter and clears it. The
 // card's image jobs copy pictures between it and buffer partitions, and its sector jobs sectors.
-// README.md, What it models, links where each is described.
+// docs/hardware-model.md, MPEG card, links where each is described.
 constexpr uint16_t WRITE_WORDS = 0xfe00;   // check 4's fill and clear
 constexpr uint16_t READ_GROUPS = 0xfa04;   // check 4's read back, and the image jobs
 constexpr uint16_t WRITE_GROUPS = 0xfe04;  // the image jobs

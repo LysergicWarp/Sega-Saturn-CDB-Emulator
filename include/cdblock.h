@@ -49,8 +49,8 @@ typedef struct cdblock_board cdblock_board;
 
 /* Device timing lets the MPEG card and the transfer FIFO act on their own, counted in
  * instructions: the card's data requests pulse every CDBLOCK_CARD_PERIOD instructions, and the FIFO
- * holds CDBLOCK_FIFO_WORDS words. The caller's other device events work as without it. README.md,
- * Device timing, has the behaviour. */
+ * holds CDBLOCK_FIFO_WORDS words. The caller's other device events work as without it.
+ * docs/hardware-model.md, Device timing, has the behaviour. */
 #define CDBLOCK_CARD_PERIOD 64
 #define CDBLOCK_FIFO_WORDS 6
 
@@ -67,7 +67,7 @@ typedef struct cdblock_board cdblock_board;
  * - Unconfirmed: the states the multiplier takes, measured on a console only for MULS.W back to
  *   back, the access time of the MPEG card's registers and ROM, the wait of an IRQ and of a user
  *   break on data, and the fetch as SLEEP wakes.
- * README.md, The clock, has the behaviour and the rest of what is unconfirmed. */
+ * docs/clock.md has the behaviour and the rest of what is unconfirmed. */
 
 typedef struct cdblock_options
 {
@@ -253,13 +253,13 @@ CDBLOCK_EXPORT int cdblock_bus_write(cdblock_board *board, uint32_t address, uns
 
 /* Checks. The checks that are always on fail the board. The strict checks fail it too unless
  * lenient is set, which logs each as CDBLOCK_LOG_VIOLATION and lets the run go on. Code ranges and
- * write areas are [start, end), and with none declared that check is off. README.md, Checks, lists
- * the checks.
+ * write areas are [start, end), and with none declared that check is off. docs/embedding.md, Checks,
+ * lists the checks.
  *
  * Exceptions keep the SH7034's vectors: 4 and 6 for illegal instructions, 9 and 10 for CPU and DMA
  * address errors, and 12 for the user break interrupt at level 15. Undefined code is refused at the
  * fetch and never executes, so cdblock_instructions, coverage, the trace and the declared code
- * check leave it out. README.md, What it models, has when each exception is taken. */
+ * check leave it out. docs/hardware-model.md, CPU, has when each exception is taken. */
 CDBLOCK_EXPORT void cdblock_set_lenient(cdblock_board *board, int lenient);
 CDBLOCK_EXPORT int cdblock_add_code_range(cdblock_board *board, uint32_t start, uint32_t end);
 CDBLOCK_EXPORT int cdblock_add_write_area(cdblock_board *board, uint32_t start, uint32_t end);
@@ -354,7 +354,7 @@ CDBLOCK_EXPORT int cdblock_link_sent(cdblock_board *board, uint8_t *bytes, size_
  * frame address 150 to the lead-out at 283800 unless the caller gives others, and frame addresses
  * reach 449999. It logs each command, link frame and sector as CDBLOCK_LOG_DRIVE_*, and a transfer
  * the SH-1 did not end in time as CDBLOCK_LOG_LINK_MISSED. An unknown command fails the board.
- * README.md, The disc drive, has its commands, reports and timing. */
+ * docs/disc-drive.md has its commands, reports and timing. */
 typedef struct cdblock_drive_config
 {
     uint32_t sector_cycles;  /* a sector at single speed: 266667, 1/75 s of a 20 MHz clock */
@@ -601,7 +601,7 @@ CDBLOCK_EXPORT int cdblock_test_pad(cdblock_board *board, int grounded);
  * on TP3, back to back, and needs CDBLOCK_CLOCK. cdblock_serial_pending gives the bytes it has yet to
  * deliver, the one on the line among them until its sample. A reset drops them. Bytes SCI1 sends
  * are logged as CDBLOCK_LOG_SERIAL_SENT, and far end bytes RDR1 does not take as
- * CDBLOCK_LOG_SERIAL_LOST. README.md, The serial line, has SCI1's behaviour. */
+ * CDBLOCK_LOG_SERIAL_LOST. docs/hardware-model.md, The serial line, has SCI1's behaviour. */
 CDBLOCK_EXPORT int cdblock_serial_send(cdblock_board *board, const uint8_t *bytes, size_t count);
 CDBLOCK_EXPORT size_t cdblock_serial_pending(const cdblock_board *board);
 

@@ -28,7 +28,7 @@ scenarios that run them on the emulator.
 
 From the repository's top folder, with the dump in `dumps/` and binutils for the assembly
 (`CDBLOCK_BINUTILS` names their prefix, or `sh-elf-` or `sh2eb-elf-` on PATH, or the ones the
-[`Dockerfile`](../README.md#building) builds in `build/binutils/`):
+[`Dockerfile`](../docs/testing.md#the-docker-image) builds in `build/binutils/`):
 
 ```
 python -m cdblock --firmware dumps/cdb105.bin --extension examples/lifecycle-extension.s examples/lifecycle.py
@@ -40,12 +40,12 @@ python -m cdblock --firmware dumps/cdb105.bin --extension examples/lifecycle-ext
 
 The harness assembles the extension, encodes it into a card ROM and boots the firmware with the
 card. A scenario then runs with `host`, the `cdblock.host.Host` that booted it, `board`,
-`extension`, `profile` and `drive` defined ([the Python harness](../README.md#the-python-harness)).
+`extension`, `profile` and `drive` defined ([the Python harness](../docs/python-harness.md#scenarios)).
 Each scenario's header says what it checks and the files it reads and writes.
 
 `--disc-extension` assembles a disc extension, encodes it and puts it on a blank disc whose header
 names it, which goes into the drive after the boot
-([disc extensions](../README.md#disc-extensions)). The firmware takes the extension when the
+([disc extensions](../docs/python-harness.md#disc-extensions)). The firmware takes the extension when the
 scenario checks the disc.
 
 ## Status

@@ -90,7 +90,7 @@ jobs:
         run: docker run --rm -v "$PWD:/src" --user "$(id -u):$(id -g)" cdblock-build build-cdblock windows
 
   # The DLL and the tests with the runner's Visual Studio, for x64. The tests are built and do not
-  # run. The cl lines are the ones in the README's Building.
+  # run. The cl lines are the ones in docs/testing.md, MSVC.
   build-msvc:
     runs-on: windows-2025
     timeout-minutes: 30

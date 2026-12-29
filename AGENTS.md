@@ -1,8 +1,8 @@
 # Agents
 
 For AI coding agents working on this repository. [CONTRIBUTING.md](CONTRIBUTING.md) applies in
-full. Read it before changing anything, and the [README](README.md)'s sections on what the change
-touches.
+full. Read it before changing anything, and the [docs](README.md#documentation) pages on what the
+change touches.
 
 ## Commands
 
@@ -20,7 +20,7 @@ docker run --rm -v "${PWD}:/src" cdblock-build make test
 docker run --rm -v "${PWD}:/src" cdblock-build make firmware-test
 ```
 
-clang-tidy: the command in the README's [Building](README.md#building).
+clang-tidy: the command in [Building and testing](docs/testing.md#clang-tidy).
 
 ## Stop and tell your user
 
@@ -46,9 +46,9 @@ user which, and what is missing.
 - The rules for the code are in [CONTRIBUTING.md](CONTRIBUTING.md#rules-for-the-code). The first
   three decide most rejections: no firmware addresses in `src/` and `include/`, the hardware as it
   is, no ROM contents.
-- A hardware fact comes from the manuals the README names, with the section and the printed page.
-  Look it up. Do not write one from memory.
-- Behaviour the manuals leave open is marked unconfirmed in the code and in the README.
+- A hardware fact comes from the manuals the [hardware model](docs/hardware-model.md#cpu) names, with
+  the section and the printed page. Look it up. Do not write one from memory.
+- Behaviour the manuals leave open is marked unconfirmed in the code and in the docs.
 - Do not change an existing test to make a run pass. A test that fails after your change shows
   what the change broke. A pinned figure your change moves is rewritten with `--write-pins`, and
   the pull request names each one and why it moved.

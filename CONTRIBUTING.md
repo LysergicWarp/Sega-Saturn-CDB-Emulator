@@ -37,13 +37,13 @@ run in the `Dockerfile`'s image. A first pull request's checks run once a mainta
 
 - `make test`, under the sanitizers.
 - `make format` changes nothing (clang-format 23).
-- clang-tidy reports nothing, with the command in the README's
-  [Building](README.md#building).
+- clang-tidy reports nothing, with the command in
+  [Building and testing](docs/testing.md#clang-tidy).
 - The image's build of `libcdblock.so` and `cdblock.dll`, and of the tests against libc++.
 - The build of the library and the tests with MSVC, from a Developer PowerShell with the commands
-  in the README's [Building](README.md#building).
-- `speed` times the library against the base's ([speed](README.md#speed)) and warns of a run more
-  than 5% slower. The pull request says why it is.
+  in [Building and testing](docs/testing.md#msvc).
+- `speed` times the library against the base's ([speed](docs/testing.md#speed)) and warns of a run
+  more than 5% slower. The pull request says why it is.
 
 `make firmware-test` needs the dumps, so it runs on your machine, with the CDB105 dump in `dumps/`
 ([dumps/README.md](dumps/README.md)). The dumps are not in the repository and never go into it.
@@ -94,11 +94,11 @@ in the pull request. A capture also answers a point that a program could.
 - The manuals, a CD standard, another emulator's code and a guess do not answer a point under
   Unknown.
 
-Elsewhere a hardware fact cites its source as the README does: the manual, its section and the
-printed page. Firmware behaviour cites the
+Elsewhere a hardware fact cites its source as the [hardware model](docs/hardware-model.md) does: the
+manual, its section and the printed page. Firmware behaviour cites the
 [firmware documentation](https://github.com/LysergicWarp/Sega-Saturn-CDblock-Reverse-Engineering-Documentation).
 Behaviour the manuals leave open, or taken from another emulator, can land where the issue carries
-none of the three labels. The code and the README then mark it unconfirmed.
+none of the three labels. The code and the docs then mark it unconfirmed.
 
 ## Rules for the code
 
@@ -110,9 +110,9 @@ none of the three labels. The code and the README then mark it unconfirmed.
 - No ROM contents go in: no dump, no firmware code and no disassembly, in the sources, the tests or
   the pull request. A firmware test may name what the firmware documentation names: addresses of
   code and data, code ranges, and the figures a run gives, such as its instruction count.
-- The README changes with the code: what the library models, what it does not, and every line
-  that marks something unconfirmed.
-- A change to the C API changes `cdblock.h`, the Python binding and the README together.
+- The pages in [`docs/`](README.md#documentation) change with the code: what the library models,
+  what it does not, and every line that marks something unconfirmed.
+- A change to the C API changes `cdblock.h`, the Python binding and the docs together.
 - No versioning: no size fields in structs, no state format version, no reserved fields, no
   compatibility code and no changelog.
 - Warnings are errors, and the code has no undefined behaviour.
