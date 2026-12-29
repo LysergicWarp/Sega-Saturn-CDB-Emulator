@@ -7,6 +7,7 @@
   "put-then-get-by-mode": {"exitPc": "00001be6", "instructions": 5261, "hostWords": 4234, "portWords": 0, "responses": ["00ffffffffffffff", "40ffffffffffffff", "0000126000000000", "00ffffffffffffff", "40ffffffffffffff", "0000108a00000000"]},
   "get-sector-lengths": {"exitPc": "00001be6", "instructions": 7068, "hostWords": 0, "portWords": 0, "responses": ["00ffffffffffffff", "40ffffffffffffff", "0000049800000000", "00ffffffffffffff", "40ffffffffffffff", "0000000000000000", "00ffffffffffffff", "40ffffffffffffff", "0000000000000000", "00ffffffffffffff", "40ffffffffffffff", "0000000000000000"]},
   "put-sectors": {"exitPc": "00001be6", "instructions": 2161, "hostWords": 0, "portWords": 0, "responses": ["40ffffffffffffff", "0000080000000000"]},
+  "put-watched": {"exitPc": "00001be6", "instructions": 1770, "hostWords": 0, "portWords": 0, "responses": ["40ffffffffffffff", "0000040000000000"]},
   "put-sector-lengths": {"exitPc": "00001be6", "instructions": 5914, "hostWords": 0, "portWords": 0, "responses": ["00ffffffffffffff", "40ffffffffffffff", "0000000000000000", "00ffffffffffffff", "40ffffffffffffff", "0000000000000000", "00ffffffffffffff", "40ffffffffffffff", "0000000000000000"]},
   "put-end-copies-into-next-slot": {"exitPc": "00001be6", "instructions": 2117, "hostWords": 0, "portWords": 7, "responses": ["40ffffffffffffff", "0000040500000000"]},
   "put-end-copies-six": {"exitPc": "00001be6", "instructions": 1771, "hostWords": 0, "portWords": 6, "responses": ["40ffffffffffffff", "000003fc00000000"]},

@@ -1,6 +1,6 @@
 #pragma once
 // The board's record of what happens: the log of the kinds the caller keeps, which also takes the
-// CPU's accesses of watched ranges, and the trace file of every instruction and entry.
+// CPU's and the DMAC's accesses of watched ranges, and the trace file of every instruction and entry.
 #include <cstdint>
 #include <cstdio>
 #include <deque>
@@ -34,6 +34,8 @@ enum class LogKind : uint32_t
     LinkStrobe,       // a strobe the drive raised: its number from 1
     InterruptRequest, // an interrupt request as it rises, value the vector, address its priority level
     InterruptMask,    // SR's interrupt mask as it changes, value the new level, address the one before
+    DmaRead,          // a DMA unit's read in a watched range, text the channel
+    DmaWrite,         // a DMA unit's write in a watched range, text the channel
 };
 
 struct LogEntry
@@ -66,7 +68,7 @@ class Logbook
     uint32_t kinds = 0xffffffff;
     void add(LogEntry entry);
 
-    // CPU accesses that overlap [start, end) are logged.
+    // Accesses of the CPU and the DMAC that overlap [start, end) are logged.
     void add_watch(uint32_t start, uint32_t end)
     {
         watches.emplace_back(start, end);

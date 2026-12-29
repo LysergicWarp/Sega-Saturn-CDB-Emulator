@@ -200,7 +200,8 @@ Always on:
 Strict, unless `cdblock_set_lenient` is set:
 
 - PCs outside the code ranges declared with `cdblock_add_code_range`.
-- CPU writes to RAM and the buffer outside the areas declared with `cdblock_add_write_area`.
+- CPU and DMA writes to RAM and the buffer outside the areas declared with
+  `cdblock_add_write_area`.
 - Reads of registers the library does not model.
 - Access widths the manual disallows, such as a word access to a byte-only ITU register.
 - With device timing, data port writes while the FIFO is full.
@@ -265,7 +266,8 @@ An event raised at a stop is accepted before the next instruction, with two exce
 ## See what the firmware does
 
 - Stops, write stops and `cdblock_step` end a run at a point of interest.
-- `cdblock_add_watch` logs the CPU's accesses to a range.
+- `cdblock_add_watch` logs the CPU's and the DMA channels' accesses to a range. A DMA access has its
+  own log kinds, and its entry names the channel.
 - `cdblock_coverage` lists the PCs that have executed in a range.
 - `cdblock_trace_open` writes a text trace, with a row for each instruction and each event.
 - `cdblock_clone` makes a new board in another's state, to go on from one state more than once.

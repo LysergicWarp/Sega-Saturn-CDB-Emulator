@@ -212,7 +212,8 @@ class Board:
         self.code_ranges = []
 
     def add_watch(self, start, end):
-        """CPU accesses overlapping [start, end) go to the log as LOG_READ and LOG_WRITE."""
+        """Accesses overlapping [start, end) go to the log, the CPU's as LOG_READ and LOG_WRITE and a
+        DMA unit's as LOG_DMA_READ and LOG_DMA_WRITE."""
         self._ok(self.lib.cdblock_add_watch(self.handle, start, end))
 
     def clear_watches(self):

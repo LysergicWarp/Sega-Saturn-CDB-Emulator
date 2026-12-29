@@ -408,7 +408,15 @@ void Board::unmodeled_read(uint32_t address, const char *what)
     violation(std::string(what ? what : "read of an unmodeled register") + " at " + hex(address));
 }
 
-uint32_t Board::load(uint32_t address, unsigned size, Master master)
+void Board::log_access(bool write, uint32_t address, unsigned size, uint32_t value, Master master, unsigned channel)
+{
+    if (master == Master::Dma)
+        log(write ? LogKind::DmaWrite : LogKind::DmaRead, address, value, "channel " + std::to_string(channel), size);
+    else
+        log(write ? LogKind::Write : LogKind::Read, address, value, {}, size);
+}
+
+uint32_t Board::load(uint32_t address, unsigned size, Master master, unsigned channel)
 {
     address = aligned(address, size, master, "read");
     if (timing && master == Master::Cpu)
@@ -416,20 +424,20 @@ uint32_t Board::load(uint32_t address, unsigned size, Master master)
     if (master != Master::Caller && sh7034_.break_armed())
         sh7034_.break_on(address, master == Master::Dma, false, false, size);
     const uint32_t value = load_decoded(address, size, master);
-    if (master == Master::Cpu && logbook_.watched(address, size))
-        log(LogKind::Read, address, value, {}, size);
+    if (master != Master::Caller && logbook_.watched(address, size))
+        log_access(false, address, size, value, master, channel);
     return value;
 }
 
-void Board::store(uint32_t address, unsigned size, uint32_t value, Master master)
+void Board::store(uint32_t address, unsigned size, uint32_t value, Master master, unsigned channel)
 {
     address = aligned(address, size, master, "write");
     if (timing && master == Master::Cpu)
         pass_access(address, size, true);
     if (master != Master::Caller && sh7034_.break_armed())
         sh7034_.break_on(address, master == Master::Dma, false, true, size);
-    if (master == Master::Cpu && logbook_.watched(address, size))
-        log(LogKind::Write, address, value, {}, size);
+    if (master != Master::Caller && logbook_.watched(address, size))
+        log_access(true, address, size, value, master, channel);
     store_decoded(address, size, value, master);
     if (master == Master::Cpu)
         run_.wrote(address, size);
@@ -554,7 +562,7 @@ uint32_t Board::load_decoded(uint32_t address, unsigned size, Master master)
 
 void Board::check_write(uint32_t address, unsigned size, Master master)
 {
-    if (master == Master::Cpu && !run_.write_allowed(address, size))
+    if (master != Master::Caller && !run_.write_allowed(address, size))
         violation(std::to_string(size) + "-byte write outside the declared areas at " + hex(address));
 }
 
